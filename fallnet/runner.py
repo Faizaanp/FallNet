@@ -34,7 +34,7 @@ class Store:
     def done(self, rid): return os.path.exists(self.run_path(rid))
 
     def append(self, row):
-        with open(self.summary, "a") as f:
+        with open(self.summary, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, default=float) + "\n")
 
     def rows(self):
@@ -42,20 +42,21 @@ class Store:
             return []
         # Deduplicate by (kind, run_id/name) keeping the latest entry
         seen = {}
-        for idx, l in enumerate(open(self.summary)):
-            if not l.strip():
-                continue
-            r = json.loads(l)
-            key = (r.get("kind"), r.get("run_id") or r.get("name") or str(idx))
-            seen[key] = r
+        with open(self.summary, "r", encoding="utf-8") as f:
+            for idx, l in enumerate(f):
+                if not l.strip():
+                    continue
+                r = json.loads(l)
+                key = (r.get("kind"), r.get("run_id") or r.get("name") or str(idx))
+                seen[key] = r
         return list(seen.values())
 
 
 # ------------------------------------------------------------------ source pre-training
 def load_unimib_arrays(path=None, cache=None):
     if cache and os.path.exists(cache):
-        d = np.load(cache)
-        return {k: d[k] for k in d.files}
+        with np.load(cache) as d:
+            return {k: d[k] for k in d.files}
     path = path or C.UNIMIB_PATH
     out = {}
     for s in ("train", "val", "test"):
@@ -75,7 +76,7 @@ def pretrain_source(store: Store, uni: dict, seed: int, readout="hn", model_name
         return name
     T.set_seed(seed)
     Xtr, Xva, Xte = uni["X_train"], uni["X_val"], uni["X_test"]
-    if norm == "own":
+    if norm == "own" or target_norm is None:
         mean, std = D.fit_norm(Xtr)
     else:
         mean, std = target_norm
@@ -113,7 +114,8 @@ def summarise_probs(p_val, p_test, val: D.Windows, test: D.Windows):
             res[f"trial_{tag}_n{n}"]["fa_per_hour"] = E.false_alarms_per_hour(tt, test.trial_seconds)
             if tag == "t05" and n == 2:
                 res["cohort_t05_n2"] = E.per_cohort_metrics(tt)
-    res["auroc"], res["auprc"] = res["win_t05"]["auroc"], res["win_t05"]["auprc"]
+    res["auroc"] = res["win_t05"].get("auroc", float("nan"))
+    res["auprc"] = res["win_t05"].get("auprc", float("nan"))
     return res
 
 
@@ -146,8 +148,13 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
     Xtr, Xva, Xte = D.apply_norm(tr.X, mean, std), D.apply_norm(va.X, mean, std), D.apply_norm(te.X, mean, std)
 
     if source:
-        ck = torch.load(store.ckpt_path(source), weights_only=False)
-        src_classes = ck.get("num_classes", 17 if ck["state"]["classifier.3.weight"].shape[0] == 17 else 1)
+        ck = torch.load(store.ckpt_path(source), map_location="cpu", weights_only=False)
+        if "num_classes" in ck:
+            src_classes = ck["num_classes"]
+        elif "classifier.3.weight" in ck.get("state", {}):
+            src_classes = 17 if ck["state"]["classifier.3.weight"].shape[0] == 17 else 1
+        else:
+            src_classes = 17
         model = M.build_model(model_name, num_classes=src_classes, readout=ck.get("readout", readout))
         model.load_state_dict(ck["state"])
         model.replace_head(1)
@@ -318,7 +325,8 @@ def robustness_sweep(store: Store, ckpt_name: str, sf: D.Windows, split: dict,
                      rotations=(0.0, 5.0, 10.0, 15.0, 30.0, 45.0)) -> dict:
     """Evaluate sensor noise (g) and 3D sensor-placement rotation (deg) perturbations on test set."""
     if os.path.exists(out_json_path):
-        return json.load(open(out_json_path))
+        with open(out_json_path, "r", encoding="utf-8") as f:
+            return json.load(f)
     ck = torch.load(store.ckpt_path(ckpt_name), map_location="cpu", weights_only=False)
     mean, std = ck["mean"], ck["std"]
     model = M.build_model(ck.get("model", "fallnet"), num_classes=1, readout=ck.get("readout", "hn")).eval()
@@ -339,15 +347,20 @@ def robustness_sweep(store: Store, ckpt_name: str, sf: D.Windows, split: dict,
         tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (probs >= 0.5).astype(int), n=2)
         tm = E.trial_metrics(tt)
         out["rotation_sweep"][f"{int(deg)}deg"] = dict(window=wm, trial_n2=tm)
-    with open(out_json_path, "w") as f:
+    os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)
+    with open(out_json_path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2)
     return out
 
 
 def load_run(store: Store, run_id: str):
-    d = np.load(store.run_path(run_id), allow_pickle=False)
+    with np.load(store.run_path(run_id), allow_pickle=False) as npz:
+        d = {k: npz[k] for k in npz.files}
+    ts = {}
+    if "ts_keys" in d and "ts_vals" in d:
+        ts = dict(zip(d["ts_keys"].tolist(), d["ts_vals"].tolist()))
     te = D.Windows(np.zeros((len(d["y_test"]), 1, 4), np.float32), d["y_test"], d["trial"], d["subject"],
-                   d["activity"], d["widx"], dict(zip(d["ts_keys"].tolist(), d["ts_vals"].tolist())))
+                   d["activity"], d["widx"], ts)
     return d, te
 
 
