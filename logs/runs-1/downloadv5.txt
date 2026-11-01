@@ -1,0 +1,453 @@
+6.3s 1 0.00s - Debugger warning: It seems that frozen modules are being used, which may
+6.3s 2 0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off
+6.3s 3 0.00s - to python to disable frozen modules.
+6.3s 4 0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.
+6.9s 5 0.00s - Debugger warning: It seems that frozen modules are being used, which may
+6.9s 6 0.00s - make the debugger miss breakpoints. Please pass -Xfrozen_modules=off
+6.9s 7 0.00s - to python to disable frozen modules.
+6.9s 8 0.00s - Note: Debugging will proceed. Set PYDEVD_DISABLE_FILE_VALIDATION=1 to disable this validation.
+14.3s 9 Device: cuda | Mixed-precision: True
+15.0s 10 Parameters: 19,935 | FP32: 77.9 KB | INT8: 19.5 KB
+15.6s 11 Output (80,4): torch.Size([2, 17])
+15.6s 12 Output (60,4): torch.Size([2, 17])
+15.8s 13 Loading SisFall...
+74.5s 14 Train: (23131, 80, 4), Falls: 5735/23131
+74.5s 15 Val:   (4915, 80, 4), Falls: 1036/4915
+74.5s 16 Test:  (5953, 80, 4), Falls: 1387/5953
+74.5s 17 Class weight (fall): 1.742
+74.7s 18 Loading UniMiB SHAR...
+83.1s 19 Loaded 9417 samples, shape: (9417, 60, 4)
+84.2s 20 Loaded 1177 samples, shape: (1177, 60, 4)
+85.0s 21 Loaded 1177 samples, shape: (1177, 60, 4)
+85.2s 22 
+85.2s 23 ================================================================================
+85.2s 24 Phase 1: Pre-training FallNet on UniMiB SHAR (17-class)
+85.2s 25 ================================================================================
+89.8s 26 Ep |  TrLoss |  VaLoss |    Acc |    F1 | Status
+89.8s 27 --------------------------------------------------
+96.1s 28 1 |  2.3346 |  1.9578 | 33.05% | 0.083 | ✅ SAVED
+97.8s 29 2 |  1.8109 |  1.6262 | 47.32% | 0.256 | ✅ SAVED
+99.5s 30 3 |  1.5752 |  1.4714 | 53.19% | 0.300 | ✅ SAVED
+101.3s 31 4 |  1.4320 |  1.3393 | 55.48% | 0.319 | ✅ SAVED
+103.1s 32 5 |  1.3483 |  1.2809 | 56.92% | 0.343 | ✅ SAVED
+104.9s 33 6 |  1.2587 |  1.2056 | 58.62% | 0.383 | ✅ SAVED
+106.6s 34 7 |  1.2141 |  1.2095 | 59.30% | 0.374 | ✅ SAVED
+108.4s 35 8 |  1.1671 |  1.1653 | 61.51% | 0.407 | ✅ SAVED
+110.1s 36 9 |  1.1157 |  1.1358 | 62.36% | 0.403 | ✅ SAVED
+111.9s 37 10 |  1.0756 |  1.1163 | 63.64% | 0.420 | ✅ SAVED
+113.7s 38 11 |  1.0456 |  1.0281 | 67.20% | 0.453 | ✅ SAVED
+115.4s 39 12 |  1.0066 |  1.0258 | 66.44% | 0.452 |    (1/15)
+117.2s 40 13 |  0.9702 |  0.9904 | 68.73% | 0.482 | ✅ SAVED
+118.9s 41 14 |  0.9439 |  0.9763 | 68.39% | 0.482 |    (1/15)
+120.6s 42 15 |  0.9103 |  1.0600 | 65.17% | 0.460 |    (2/15)
+122.4s 43 16 |  0.8785 |  0.9160 | 70.26% | 0.506 | ✅ SAVED
+124.1s 44 17 |  0.8469 |  0.9250 | 69.84% | 0.512 |    (1/15)
+125.8s 45 18 |  0.8270 |  0.9105 | 70.77% | 0.514 | ✅ SAVED
+127.5s 46 19 |  0.8032 |  0.8871 | 72.64% | 0.550 | ✅ SAVED
+129.2s 47 20 |  0.7834 |  0.8699 | 72.22% | 0.544 |    (1/15)
+130.9s 48 21 |  0.7546 |  0.8455 | 73.75% | 0.555 | ✅ SAVED
+132.8s 49 22 |  0.7428 |  0.8781 | 73.49% | 0.575 |    (1/15)
+134.5s 50 23 |  0.7259 |  0.8592 | 74.43% | 0.589 | ✅ SAVED
+136.2s 51 24 |  0.7073 |  0.8123 | 75.19% | 0.606 | ✅ SAVED
+137.9s 52 25 |  0.7013 |  0.7987 | 75.96% | 0.617 | ✅ SAVED
+139.6s 53 26 |  0.6738 |  0.8022 | 76.21% | 0.619 | ✅ SAVED
+141.4s 54 27 |  0.6672 |  0.8041 | 75.53% | 0.615 |    (1/15)
+143.2s 55 28 |  0.6553 |  0.7774 | 76.13% | 0.621 |    (2/15)
+144.9s 56 29 |  0.6413 |  0.7896 | 77.15% | 0.651 | ✅ SAVED
+146.8s 57 30 |  0.6402 |  0.7670 | 76.89% | 0.641 |    (1/15)
+148.6s 58 31 |  0.6148 |  0.7622 | 77.15% | 0.647 |    (2/15)
+150.4s 59 32 |  0.6185 |  0.7750 | 77.32% | 0.647 | ✅ SAVED
+152.2s 60 33 |  0.6070 |  0.7757 | 76.72% | 0.644 |    (1/15)
+153.9s 61 34 |  0.5882 |  0.7609 | 77.99% | 0.667 | ✅ SAVED
+155.7s 62 35 |  0.5913 |  0.7653 | 77.06% | 0.652 |    (1/15)
+157.4s 63 36 |  0.5749 |  0.7500 | 77.66% | 0.660 |    (2/15)
+159.1s 64 37 |  0.5681 |  0.7548 | 77.74% | 0.661 |    (3/15)
+160.8s 65 38 |  0.5564 |  0.7671 | 77.82% | 0.666 |    (4/15)
+162.6s 66 39 |  0.5574 |  0.7646 | 78.59% | 0.681 | ✅ SAVED
+164.3s 67 40 |  0.5560 |  0.7788 | 77.15% | 0.659 |    (1/15)
+166.0s 68 41 |  0.5477 |  0.7765 | 78.08% | 0.665 |    (2/15)
+167.7s 69 42 |  0.5453 |  0.7586 | 77.91% | 0.668 |    (3/15)
+169.5s 70 43 |  0.5447 |  0.7679 | 77.82% | 0.667 |    (4/15)
+171.3s 71 44 |  0.5440 |  0.7680 | 77.91% | 0.662 |    (5/15)
+173.0s 72 45 |  0.5328 |  0.7695 | 78.93% | 0.687 | ✅ SAVED
+174.7s 73 46 |  0.5339 |  0.7659 | 78.33% | 0.670 |    (1/15)
+176.4s 74 47 |  0.5334 |  0.7654 | 79.69% | 0.691 | ✅ SAVED
+178.2s 75 48 |  0.5420 |  0.7571 | 78.42% | 0.676 |    (1/15)
+179.9s 76 49 |  0.5431 |  0.7664 | 78.67% | 0.678 |    (2/15)
+181.6s 77 50 |  0.5344 |  0.7575 | 78.67% | 0.682 |    (3/15)
+181.6s 78 Best val accuracy: 79.69% at epoch 47
+182.8s 79 precision    recall  f1-score   support
+182.8s 80 
+182.8s 81 StandUpLay      0.455     0.345     0.392        29
+182.8s 82 StandUpSit      0.515     0.425     0.466        40
+182.8s 83 Walking      0.958     0.958     0.958       168
+182.8s 84 Running      0.989     0.964     0.977       194
+182.8s 85 GoUpStairs      0.865     0.912     0.888        91
+182.8s 86 Jumping      0.936     0.986     0.961        74
+182.8s 87 GoDownStairs      0.925     0.961     0.943       128
+182.8s 88 LyingDown      0.559     0.655     0.603        29
+182.8s 89 SitDown      0.500     0.550     0.524        20
+182.8s 90 FallFwdHands      0.481     0.745     0.585        51
+182.8s 91 FallFwdKnees      0.443     0.551     0.491        49
+182.8s 92 FallBack      0.741     0.800     0.769        50
+182.8s 93 FallSideward      0.794     0.844     0.818        64
+182.8s 94 FallSitChair      0.385     0.213     0.274        47
+182.8s 95 FallProtect      0.650     0.619     0.634        42
+182.8s 96 FallBackChair      0.485     0.327     0.390        49
+182.8s 97 Syncope      0.634     0.500     0.559        52
+182.8s 98 
+182.8s 99 accuracy                          0.782      1177
+182.8s 100 macro avg      0.666     0.668     0.661      1177
+182.8s 101 weighted avg      0.778     0.782     0.776      1177
+182.8s 102 
+184.2s 103 
+184.2s 104 ================================================================================
+184.2s 105 Phase 2A: Fine-tuning WITH pre-trained weights
+184.2s 106 ================================================================================
+184.2s 107 🔒 Backbone frozen for 10 epochs
+184.2s 108 Ep |  TrLoss |  VaLoss |    Acc |    F1 |  Sens |  Spec | Status
+184.2s 109 ------------------------------------------------------------------
+190.3s 110 1 |  0.0453 |  0.0318 | 87.24% | 0.568 | 0.398 | 0.999 | ✅ SAVED
+193.6s 111 2 |  0.0359 |  0.0281 | 87.87% | 0.598 | 0.429 | 0.999 | ✅ SAVED
+197.0s 112 3 |  0.0330 |  0.0283 | 88.00% | 0.608 | 0.442 | 0.997 | ✅ SAVED
+200.4s 113 4 |  0.0316 |  0.0265 | 87.98% | 0.604 | 0.435 | 0.998 |    (1/15)
+203.6s 114 5 |  0.0308 |  0.0260 | 88.14% | 0.611 | 0.441 | 0.999 | ✅ SAVED
+206.9s 115 6 |  0.0297 |  0.0256 | 88.18% | 0.614 | 0.446 | 0.998 | ✅ SAVED
+210.3s 116 7 |  0.0293 |  0.0252 | 88.12% | 0.611 | 0.442 | 0.998 |    (1/15)
+213.5s 117 8 |  0.0285 |  0.0250 | 88.12% | 0.609 | 0.438 | 0.999 |    (2/15)
+216.9s 118 9 |  0.0279 |  0.0252 | 88.30% | 0.621 | 0.455 | 0.997 | ✅ SAVED
+220.2s 119 10 |  0.0276 |  0.0248 | 88.32% | 0.621 | 0.455 | 0.998 | ✅ SAVED
+220.2s 120 🔓 Backbone unfrozen at epoch 11
+226.2s 121 11 |  0.0270 |  0.0238 | 88.59% | 0.630 | 0.461 | 0.999 | ✅ SAVED
+230.4s 122 12 |  0.0254 |  0.0229 | 88.95% | 0.650 | 0.486 | 0.997 | ✅ SAVED
+234.8s 123 13 |  0.0244 |  0.0230 | 89.09% | 0.660 | 0.502 | 0.995 | ✅ SAVED
+239.0s 124 14 |  0.0235 |  0.0237 | 89.14% | 0.670 | 0.522 | 0.990 | ✅ SAVED
+243.6s 125 15 |  0.0229 |  0.0226 | 89.26% | 0.664 | 0.504 | 0.996 |    (1/15)
+248.1s 126 16 |  0.0219 |  0.0224 | 89.46% | 0.674 | 0.516 | 0.996 | ✅ SAVED
+252.7s 127 17 |  0.0216 |  0.0238 | 89.85% | 0.707 | 0.580 | 0.984 | ✅ SAVED
+257.1s 128 18 |  0.0207 |  0.0230 | 89.83% | 0.699 | 0.560 | 0.989 |    (1/15)
+261.6s 129 19 |  0.0207 |  0.0229 | 89.91% | 0.695 | 0.544 | 0.994 |    (2/15)
+266.1s 130 20 |  0.0199 |  0.0234 | 89.75% | 0.683 | 0.525 | 0.997 |    (3/15)
+270.7s 131 21 |  0.0194 |  0.0230 | 90.13% | 0.707 | 0.566 | 0.991 | ✅ SAVED
+275.0s 132 22 |  0.0191 |  0.0235 | 90.11% | 0.711 | 0.576 | 0.988 | ✅ SAVED
+279.1s 133 23 |  0.0187 |  0.0237 | 90.13% | 0.715 | 0.586 | 0.986 | ✅ SAVED
+283.6s 134 24 |  0.0183 |  0.0246 | 90.27% | 0.727 | 0.615 | 0.980 | ✅ SAVED
+288.1s 135 25 |  0.0181 |  0.0231 | 90.23% | 0.715 | 0.580 | 0.988 |    (1/15)
+292.5s 136 26 |  0.0175 |  0.0244 | 90.36% | 0.723 | 0.597 | 0.985 |    (2/15)
+296.8s 137 27 |  0.0177 |  0.0251 | 90.25% | 0.724 | 0.605 | 0.982 |    (3/15)
+301.3s 138 28 |  0.0170 |  0.0238 | 90.56% | 0.724 | 0.589 | 0.990 |    (4/15)
+305.9s 139 29 |  0.0167 |  0.0244 | 90.52% | 0.728 | 0.602 | 0.986 | ✅ SAVED
+310.6s 140 30 |  0.0167 |  0.0249 | 90.58% | 0.723 | 0.584 | 0.992 |    (1/15)
+315.3s 141 31 |  0.0164 |  0.0256 | 90.42% | 0.722 | 0.591 | 0.988 |    (2/15)
+319.8s 142 32 |  0.0157 |  0.0263 | 90.76% | 0.737 | 0.614 | 0.986 | ✅ SAVED
+324.2s 143 33 |  0.0163 |  0.0264 | 90.54% | 0.726 | 0.596 | 0.988 |    (1/15)
+328.7s 144 34 |  0.0157 |  0.0262 | 90.60% | 0.732 | 0.608 | 0.986 |    (2/15)
+333.4s 145 35 |  0.0157 |  0.0259 | 90.76% | 0.735 | 0.608 | 0.988 |    (3/15)
+337.9s 146 36 |  0.0150 |  0.0267 | 90.64% | 0.730 | 0.601 | 0.988 |    (4/15)
+342.3s 147 37 |  0.0150 |  0.0262 | 90.40% | 0.731 | 0.619 | 0.980 |    (5/15)
+346.7s 148 38 |  0.0148 |  0.0272 | 90.48% | 0.729 | 0.609 | 0.984 |    (6/15)
+351.3s 149 39 |  0.0147 |  0.0270 | 90.48% | 0.733 | 0.620 | 0.981 |    (7/15)
+355.5s 150 40 |  0.0146 |  0.0265 | 90.48% | 0.727 | 0.602 | 0.986 |    (8/15)
+360.1s 151 41 |  0.0144 |  0.0275 | 90.48% | 0.736 | 0.628 | 0.979 |    (9/15)
+364.7s 152 42 |  0.0144 |  0.0274 | 90.62% | 0.736 | 0.622 | 0.982 |    (10/15)
+369.1s 153 43 |  0.0142 |  0.0269 | 90.82% | 0.741 | 0.623 | 0.985 | ✅ SAVED
+373.6s 154 44 |  0.0142 |  0.0274 | 90.66% | 0.734 | 0.610 | 0.986 |    (1/15)
+378.1s 155 45 |  0.0144 |  0.0273 | 90.72% | 0.736 | 0.614 | 0.986 |    (2/15)
+382.6s 156 46 |  0.0140 |  0.0274 | 90.86% | 0.743 | 0.627 | 0.984 | ✅ SAVED
+387.3s 157 47 |  0.0140 |  0.0279 | 90.76% | 0.741 | 0.625 | 0.983 |    (1/15)
+391.7s 158 48 |  0.0143 |  0.0278 | 90.66% | 0.738 | 0.623 | 0.982 |    (2/15)
+396.3s 159 49 |  0.0141 |  0.0278 | 90.66% | 0.739 | 0.627 | 0.981 |    (3/15)
+401.0s 160 50 |  0.0139 |  0.0277 | 90.62% | 0.737 | 0.625 | 0.981 |    (4/15)
+401.0s 161 
+401.0s 162 ================================================================================
+401.0s 163 Phase 2B: Training FROM SCRATCH
+401.0s 164 ================================================================================
+401.0s 165 Parameters: 19,631 | FP32: 76.7 KB | INT8: 19.2 KB
+401.0s 166 Ep |  TrLoss |  VaLoss |    Acc |    F1 |  Sens |  Spec | Status
+401.0s 167 ------------------------------------------------------------------
+405.6s 168 1 |  0.0513 |  0.0334 | 86.21% | 0.514 | 0.346 | 1.000 | ✅ SAVED
+410.2s 169 2 |  0.0358 |  0.0284 | 88.46% | 0.623 | 0.453 | 1.000 | ✅ SAVED
+414.8s 170 3 |  0.0314 |  0.0264 | 88.59% | 0.629 | 0.458 | 1.000 | ✅ SAVED
+419.4s 171 4 |  0.0290 |  0.0261 | 88.87% | 0.645 | 0.479 | 0.998 | ✅ SAVED
+423.9s 172 5 |  0.0276 |  0.0305 | 88.71% | 0.635 | 0.465 | 1.000 |    (1/15)
+428.5s 173 6 |  0.0260 |  0.0268 | 88.73% | 0.642 | 0.479 | 0.996 |    (2/15)
+433.3s 174 7 |  0.0252 |  0.0261 | 88.99% | 0.658 | 0.502 | 0.994 | ✅ SAVED
+437.8s 175 8 |  0.0234 |  0.0256 | 89.05% | 0.670 | 0.526 | 0.988 | ✅ SAVED
+442.4s 176 9 |  0.0230 |  0.0250 | 89.14% | 0.660 | 0.501 | 0.996 |    (1/15)
+446.9s 177 10 |  0.0223 |  0.0241 | 89.01% | 0.649 | 0.482 | 0.999 |    (2/15)
+451.5s 178 11 |  0.0215 |  0.0253 | 89.26% | 0.680 | 0.541 | 0.987 | ✅ SAVED
+455.9s 179 12 |  0.0211 |  0.0251 | 89.60% | 0.698 | 0.570 | 0.983 | ✅ SAVED
+460.6s 180 13 |  0.0204 |  0.0238 | 89.58% | 0.680 | 0.524 | 0.995 |    (1/15)
+465.1s 181 14 |  0.0205 |  0.0256 | 89.18% | 0.674 | 0.530 | 0.988 |    (2/15)
+469.6s 182 15 |  0.0200 |  0.0248 | 89.68% | 0.696 | 0.560 | 0.987 |    (3/15)
+474.2s 183 16 |  0.0195 |  0.0249 | 89.52% | 0.681 | 0.530 | 0.993 |    (4/15)
+478.5s 184 17 |  0.0193 |  0.0236 | 89.58% | 0.683 | 0.533 | 0.993 |    (5/15)
+483.1s 185 18 |  0.0189 |  0.0258 | 89.91% | 0.709 | 0.583 | 0.984 | ✅ SAVED
+487.5s 186 19 |  0.0187 |  0.0256 | 89.64% | 0.686 | 0.538 | 0.992 |    (1/15)
+492.0s 187 20 |  0.0185 |  0.0249 | 89.42% | 0.688 | 0.554 | 0.985 |    (2/15)
+496.6s 188 21 |  0.0178 |  0.0240 | 89.83% | 0.690 | 0.537 | 0.995 |    (3/15)
+500.9s 189 22 |  0.0175 |  0.0270 | 89.66% | 0.683 | 0.529 | 0.995 |    (4/15)
+505.2s 190 23 |  0.0175 |  0.0259 | 89.68% | 0.687 | 0.537 | 0.993 |    (5/15)
+509.7s 191 24 |  0.0176 |  0.0265 | 89.50% | 0.675 | 0.517 | 0.996 |    (6/15)
+514.0s 192 25 |  0.0170 |  0.0258 | 89.62% | 0.687 | 0.540 | 0.991 |    (7/15)
+518.5s 193 26 |  0.0169 |  0.0256 | 90.17% | 0.710 | 0.570 | 0.990 | ✅ SAVED
+522.9s 194 27 |  0.0167 |  0.0283 | 90.09% | 0.709 | 0.573 | 0.988 |    (1/15)
+527.5s 195 28 |  0.0165 |  0.0264 | 89.93% | 0.705 | 0.570 | 0.987 |    (2/15)
+532.2s 196 29 |  0.0161 |  0.0259 | 90.07% | 0.707 | 0.569 | 0.989 |    (3/15)
+536.6s 197 30 |  0.0160 |  0.0274 | 90.17% | 0.715 | 0.584 | 0.987 | ✅ SAVED
+541.0s 198 31 |  0.0159 |  0.0280 | 90.05% | 0.703 | 0.559 | 0.992 |    (1/15)
+545.4s 199 32 |  0.0158 |  0.0274 | 89.85% | 0.702 | 0.569 | 0.987 |    (2/15)
+550.0s 200 33 |  0.0155 |  0.0282 | 90.07% | 0.714 | 0.587 | 0.985 |    (3/15)
+554.2s 201 34 |  0.0154 |  0.0276 | 90.17% | 0.716 | 0.589 | 0.985 | ✅ SAVED
+558.8s 202 35 |  0.0154 |  0.0286 | 90.17% | 0.715 | 0.585 | 0.986 |    (1/15)
+563.2s 203 36 |  0.0151 |  0.0298 | 89.83% | 0.708 | 0.585 | 0.982 |    (2/15)
+567.7s 204 37 |  0.0149 |  0.0291 | 90.07% | 0.710 | 0.575 | 0.988 |    (3/15)
+572.4s 205 38 |  0.0149 |  0.0273 | 90.09% | 0.710 | 0.574 | 0.988 |    (4/15)
+577.1s 206 39 |  0.0145 |  0.0282 | 90.30% | 0.717 | 0.583 | 0.988 | ✅ SAVED
+581.4s 207 40 |  0.0146 |  0.0279 | 90.15% | 0.716 | 0.588 | 0.985 |    (1/15)
+586.0s 208 41 |  0.0147 |  0.0290 | 90.23% | 0.718 | 0.591 | 0.986 | ✅ SAVED
+590.6s 209 42 |  0.0144 |  0.0291 | 90.09% | 0.710 | 0.574 | 0.988 |    (1/15)
+595.1s 210 43 |  0.0144 |  0.0295 | 90.27% | 0.718 | 0.588 | 0.987 |    (2/15)
+599.6s 211 44 |  0.0143 |  0.0292 | 90.07% | 0.711 | 0.578 | 0.987 |    (3/15)
+604.0s 212 45 |  0.0143 |  0.0309 | 90.17% | 0.716 | 0.588 | 0.986 |    (4/15)
+608.5s 213 46 |  0.0142 |  0.0300 | 90.17% | 0.713 | 0.580 | 0.988 |    (5/15)
+613.1s 214 47 |  0.0141 |  0.0300 | 90.13% | 0.714 | 0.585 | 0.986 |    (6/15)
+617.6s 215 48 |  0.0140 |  0.0304 | 90.27% | 0.721 | 0.596 | 0.985 | ✅ SAVED
+622.2s 216 49 |  0.0143 |  0.0299 | 90.19% | 0.718 | 0.592 | 0.985 |    (1/15)
+626.6s 217 50 |  0.0140 |  0.0297 | 90.19% | 0.716 | 0.587 | 0.986 |    (2/15)
+627.6s 218 
+627.6s 219 --- Finding optimal thresholds ---
+628.0s 220 Optimal threshold: 0.41 (val F1 = 0.7519)
+628.5s 221 Optimal threshold: 0.34 (val F1 = 0.7555)
+628.5s 222 
+628.5s 223 --- Window-level ---
+628.7s 224 Pretrained — Window: Acc=88.83% F1=0.7439 Sens=0.6965 Spec=0.9466
+629.2s 225 Scratch — Window: Acc=88.31% F1=0.7709 Sens=0.8443 Spec=0.8949
+629.2s 226 
+629.2s 227 --- Trial-level ---
+629.2s 228 Pretrained — Trial (788): Acc=98.98% F1=0.9868 Sens=1.0000 Spec=0.9837
+629.2s 229 Scratch — Trial (788): Acc=97.72% F1=0.9706 Sens=0.9966 Spec=0.9653
+629.2s 230 
+629.2s 231 ==========================================================================================
+629.2s 232 TABLE 2 — Transfer Learning Ablation (SisFall Test)
+629.2s 233 ==========================================================================================
+629.2s 234 Condition                 |     Acc |     F1 |   Sens |   Spec |   Prec
+629.2s 235 ------------------------------------------------------------------------------------------
+629.2s 236 No pre-train (window)     | 88.31% | 0.7709 | 0.8443 | 0.8949 | 0.7093
+629.2s 237 With pre-train (window)   | 88.83% | 0.7439 | 0.6965 | 0.9466 | 0.7983
+629.2s 238 No pre-train (trial)      | 97.72% | 0.9706 | 0.9966 | 0.9653 | 0.9459
+629.2s 239 With pre-train (trial)    | 98.98% | 0.9868 | 1.0000 | 0.9837 | 0.9739
+629.2s 240 ==========================================================================================
+629.2s 241 Δ F1 (window): -0.0270
+629.2s 242 Δ F1 (trial):  +0.0162
+632.4s 243 [?25l   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m0.0/722.0 kB[0m [31m?[0m eta [36m-:--:--[0m[2K   [91m━━━━━━━━━━━━━━━━━[0m[91m╸[0m[90m━━━━━━━━━━━━━━━━━━━━━━[0m [32m317.4/722.0 kB[0m [31m9.4 MB/s[0m eta [36m0:00:01[0m[2K   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m722.0/722.0 kB[0m [31m10.4 MB/s[0m eta [36m0:00:00[0m
+632.6s 244 [?25h[?25l   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m0.0/18.7 MB[0m [31m?[0m eta [36m-:--:--[0m[2K   [91m━━━━━━━━━━━[0m[90m╺[0m[90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m5.1/18.7 MB[0m [31m161.1 MB/s[0m eta [36m0:00:01[0m[2K   [91m━━━━━━━━━━━━━━━━━━━━━━━━━━[0m[90m╺[0m[90m━━━━━━━━━━━━━[0m [32m12.2/18.7 MB[0m [31m198.7 MB/s[0m eta [36m0:00:01[0m[2K   [91m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m[91m╸[0m [32m18.7/18.7 MB[0m [31m206.7 MB/s[0m eta [36m0:00:01[0m[2K   [91m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m[91m╸[0m [32m18.7/18.7 MB[0m [31m206.7 MB/s[0m eta [36m0:00:01[0m[2K   [91m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m[91m╸[0m [32m18.7/18.7 MB[0m [31m206.7 MB/s[0m eta [36m0:00:01[0m[2K   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m18.7/18.7 MB[0m [31m80.5 MB/s[0m eta [36m0:00:00[0m
+632.6s 245 [?25h[?25l   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m0.0/166.8 kB[0m [31m?[0m eta [36m-:--:--[0m[2K   [90m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[0m [32m166.8/166.8 kB[0m [31m12.9 MB/s[0m eta [36m0:00:00[0m
+636.9s 246 [?25h✅ Wrapper verified (diff=0.00e+00)
+636.9s 247 /tmp/ipykernel_23/4052515651.py:40: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter has become the default. Learn more about the new export logic: https://docs.pytorch.org/docs/stable/onnx_export.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html
+636.9s 248 torch.onnx.export(
+636.9s 249 /usr/local/lib/python3.12/dist-packages/torch/onnx/_internal/torchscript_exporter/symbolic_opset9.py:4553: UserWarning: Exporting a model to ONNX with a batch_size other than 1, with a variable length with GRU can cause an error when running the ONNX model with a different batch size. Make sure to save the model with a batch size of 1, or define the initial states (h0/c0) as inputs of the model.
+636.9s 250 return _generic_rnn(
+636.9s 251 
+636.9s 252 /tmp/ipykernel_23/4052515651.py:40: DeprecationWarning: You are using the legacy TorchScript-based ONNX export. Starting in PyTorch 2.9, the new torch.export-based ONNX exporter has become the default. Learn more about the new export logic: https://docs.pytorch.org/docs/stable/onnx_export.html. For exporting control flow: https://pytorch.org/tutorials/beginner/onnx/export_control_flow_model_to_onnx_tutorial.html
+636.9s 253 torch.onnx.export(
+636.9s 254 /usr/local/lib/python3.12/dist-packages/torch/onnx/_internal/torchscript_exporter/symbolic_opset9.py:4553: UserWarning: Exporting a model to ONNX with a batch_size other than 1, with a variable length with GRU can cause an error when running the ONNX model with a different batch size. Make sure to save the model with a batch size of 1, or define the initial states (h0/c0) as inputs of the model.
+636.9s 255 return _generic_rnn(
+637.3s 256 ✅ Exported fallnet_fixed.onnx (84.2 KB)
+637.3s 257 ✅ ONNX FP32 matches PyTorch (5 samples)
+637.6s 258 ✅ Preprocessed: fallnet_preprocessed.onnx (86.4 KB)
+637.8s 259 WARNING:root:Please use QuantFormat.QDQ for activation type QInt8 and weight type QInt8. Or it will lead to bad performance on x64.
+637.8s 260 
+637.8s 261 WARNING:root:Please use QuantFormat.QDQ for activation type QInt8 and weight type QInt8. Or it will lead to bad performance on x64.
+637.8s 262 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Gather_1_output_0', type is tensor_type {
+637.8s 263 elem_type: 7
+637.8s 264 shape {
+637.8s 265 }
+637.8s 266 }
+637.8s 267 .
+637.8s 268 
+637.8s 269 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Gather_1_output_0', type is tensor_type {
+637.8s 270 elem_type: 7
+637.8s 271 shape {
+637.8s 272 }
+637.8s 273 }
+637.8s 274 .
+637.8s 275 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Gather_output_0', type is tensor_type {
+637.8s 276 elem_type: 7
+637.8s 277 shape {
+637.8s 278 }
+637.8s 279 }
+637.8s 280 .
+637.8s 281 
+637.8s 282 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Gather_output_0', type is tensor_type {
+637.8s 283 elem_type: 7
+637.8s 284 shape {
+637.8s 285 }
+637.8s 286 }
+637.8s 287 .
+637.8s 288 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Unsqueeze_2_output_0', type is tensor_type {
+637.8s 289 elem_type: 7
+637.8s 290 shape {
+637.8s 291 dim {
+637.8s 292 dim_value: 1
+637.8s 293 }
+637.8s 294 }
+637.8s 295 }
+637.8s 296 .
+637.8s 297 
+637.8s 298 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Unsqueeze_2_output_0', type is tensor_type {
+637.8s 299 elem_type: 7
+637.8s 300 shape {
+637.8s 301 dim {
+637.8s 302 dim_value: 1
+637.8s 303 }
+637.8s 304 }
+637.8s 305 }
+637.8s 306 .
+637.8s 307 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Unsqueeze_2_output_0', type is tensor_type {
+637.8s 308 elem_type: 7
+637.8s 309 shape {
+637.8s 310 dim {
+637.8s 311 dim_value: 1
+637.8s 312 }
+637.8s 313 }
+637.8s 314 }
+637.8s 315 .
+637.8s 316 
+637.8s 317 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se1/Unsqueeze_2_output_0', type is tensor_type {
+637.8s 318 elem_type: 7
+637.8s 319 shape {
+637.8s 320 dim {
+637.8s 321 dim_value: 1
+637.8s 322 }
+637.8s 323 }
+637.8s 324 }
+637.8s 325 .
+637.9s 326 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Gather_1_output_0', type is tensor_type {
+637.9s 327 elem_type: 7
+637.9s 328 shape {
+637.9s 329 }
+637.9s 330 }
+637.9s 331 .
+637.9s 332 
+637.9s 333 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Gather_1_output_0', type is tensor_type {
+637.9s 334 elem_type: 7
+637.9s 335 shape {
+637.9s 336 }
+637.9s 337 }
+637.9s 338 .
+637.9s 339 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Gather_output_0', type is tensor_type {
+637.9s 340 elem_type: 7
+637.9s 341 shape {
+637.9s 342 }
+637.9s 343 }
+637.9s 344 .
+637.9s 345 
+637.9s 346 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Gather_output_0', type is tensor_type {
+637.9s 347 elem_type: 7
+637.9s 348 shape {
+637.9s 349 }
+637.9s 350 }
+637.9s 351 .
+637.9s 352 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Unsqueeze_2_output_0', type is tensor_type {
+637.9s 353 elem_type: 7
+637.9s 354 shape {
+637.9s 355 dim {
+637.9s 356 dim_value: 1
+637.9s 357 }
+637.9s 358 }
+637.9s 359 }
+637.9s 360 .
+637.9s 361 
+637.9s 362 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Unsqueeze_2_output_0', type is tensor_type {
+637.9s 363 elem_type: 7
+637.9s 364 shape {
+637.9s 365 dim {
+637.9s 366 dim_value: 1
+637.9s 367 }
+637.9s 368 }
+637.9s 369 }
+637.9s 370 .
+637.9s 371 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Unsqueeze_2_output_0', type is tensor_type {
+637.9s 372 elem_type: 7
+637.9s 373 shape {
+637.9s 374 dim {
+637.9s 375 dim_value: 1
+637.9s 376 }
+637.9s 377 }
+637.9s 378 }
+637.9s 379 .
+637.9s 380 
+637.9s 381 WARNING:root:Inference failed or unsupported type to quantize for tensor '/se2/Unsqueeze_2_output_0', type is tensor_type {
+637.9s 382 elem_type: 7
+637.9s 383 shape {
+637.9s 384 dim {
+637.9s 385 dim_value: 1
+637.9s 386 }
+637.9s 387 }
+637.9s 388 }
+637.9s 389 .
+637.9s 390 ✅ INT8 Static: fallnet_int8.onnx (67.8 KB)
+637.9s 391 ✅ INT8-DR: fallnet_int8dr.onnx (72.8 KB)
+638.1s 392 Evaluating ONNX FP32...
+639.2s 393 Evaluating ONNX INT8 (PTQ)...
+641.2s 394 Evaluating ONNX INT8-DR...
+643.8s 395 
+643.8s 396 ========================================================================================================================
+643.8s 397 TABLE 3 — Quantization Benchmark [ONNX Runtime] (SisFall Test, threshold = 0.5)
+643.8s 398 ========================================================================================================================
+643.8s 399 Variant                   | File(KB) |  Wt(KB) |  Accuracy |      F1 |   Sens |   Spec |   Prec
+643.8s 400 ------------------------------------------------------------------------------------------------------------------------
+643.8s 401 ONNX FP32                 |     86.4 |    75.6 |   88.91% | 0.7328 | 0.6525 | 0.9610 | 0.8356
+643.8s 402 ONNX INT8 (PTQ)           |     67.8 |    49.3 |   88.75% | 0.7206 | 0.6229 | 0.9678 | 0.8546
+643.8s 403 ONNX INT8-DR              |     72.8 |    49.3 |   88.73% | 0.7295 | 0.6525 | 0.9586 | 0.8272
+643.8s 404 ========================================================================================================================
+643.8s 405 File(KB) = ONNX file with graph metadata | Wt(KB) = actual weight bytes (on-device RAM)
+643.8s 406 
+643.8s 407 Quantization Impact (vs ONNX FP32):
+643.8s 408 ONNX INT8 (PTQ): ΔF1 = -0.0122
+643.8s 409 ONNX INT8-DR: ΔF1 = -0.0032
+643.8s 410 
+643.8s 411 ========================================================================================================================
+643.8s 412 TRIAL-LEVEL (Duan protocol: ≥2 consecutive fall windows)
+643.8s 413 ========================================================================================================================
+643.8s 414 ONNX FP32 — Trial (788): Acc=99.37% F1=0.9917 Sens=1.0000 Spec=0.9898
+643.8s 415 ONNX INT8 (PTQ) — Trial (788): Acc=98.73% F1=0.9832 Sens=0.9832 Spec=0.9898
+643.8s 416 ONNX INT8-DR — Trial (788): Acc=99.11% F1=0.9884 Sens=0.9966 Spec=0.9878
+643.8s 417 
+643.8s 418 📁 Saved test data: X=(5953, 80, 4) (7441 KB)
+643.8s 419 
+643.8s 420 📁 Files for Pi 4 benchmarking:
+643.8s 421 fallnet_preprocessed.onnx: 86.4 KB file / 75.6 KB weights — ONNX FP32
+643.8s 422 fallnet_int8.onnx: 67.8 KB file / 49.3 KB weights — ONNX INT8 (PTQ)
+643.8s 423 fallnet_int8dr.onnx: 72.8 KB file / 49.3 KB weights — ONNX INT8-DR
+643.8s 424 norm_stats.npz — normalization mean/std for live inference
+643.8s 425 
+643.8s 426 pip install onnxruntime  # on Pi
+643.8s 427 Copy .onnx files + .npy files + norm_stats.npz to Pi
+643.8s 428 
+643.8s 429 ======================================================================
+643.8s 430 TABLE V — Projected On-Device Latency (CMSIS-NN)
+643.8s 431 ======================================================================
+643.8s 432 Assumptions: 400,449 MACs, 2 cycles/MAC
+643.8s 433 ----------------------------------------------------------------------
+643.8s 434 Platform   | CPU        | Clock    | Projected Latency (ms)
+643.8s 435 ----------------------------------------------------------------------
+643.8s 436 STM32F4    | Cortex-M4  |  80 MHz |                  10.01
+643.8s 437 STM32F7    | Cortex-M7  | 216 MHz |                   3.71
+643.8s 438 ======================================================================
+643.8s 439 Both platforms execute well within the 2000 ms real-time clinical window.
+643.8s 440 
+649.8s 441 /usr/local/lib/python3.12/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+649.8s 442 cells[i][c] = re.sub('\\\\\|', '|', cell)
+649.9s 443 /usr/local/lib/python3.12/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+649.9s 444 text = re.sub(r'_', '\_', text) # Escape underscores in display text
+650.5s 445 [NbConvertApp] Converting notebook __notebook__.ipynb to notebook
+650.8s 446 [NbConvertApp] Writing 520148 bytes to __notebook__.ipynb
+653.1s 447 [NbConvertApp] Converting notebook __notebook__.ipynb to html
+654.1s 448 [NbConvertApp] Support files will be in __results___files/
+654.1s 449 [NbConvertApp] Making directory __results___files
+654.1s 450 [NbConvertApp] Making directory __results___files
+654.1s 451 [NbConvertApp] Making directory __results___files
+654.1s 452 [NbConvertApp] Making directory __results___files
+654.1s 453 [NbConvertApp] Writing 517799 bytes to __results__.html

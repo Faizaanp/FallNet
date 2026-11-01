@@ -1,0 +1,83 @@
+# ── Python ──
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+*.egg
+
+# ── Virtual Environment ──
+.venv/
+venv/
+ENV/
+
+# ── IDE ──
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── OS ──
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# ── Datasets (too large for Git) ──
+data/
+to put on py/
+
+# ── Model Weights (reproducible from training) ──
+models/
+
+# ── Kaggle Notebook Outputs ──
+logs/*.ipynb
+logs/download*.txt
+*.ipynb
+!code/*.ipynb
+
+# ── Images: only keep named figures, ignore generic screenshots ──
+images/image*.png
+
+# ── LaTeX Template (downloadable separately) ──
+acnsart/
+
+# ── Reference Papers (copyrighted) ──
+papers/
+
+# ── Binary Documents ──
+docs/*.docx
+docs/*.pdf
+docs/*.html
+docs/*.txt
+
+# ── Code directory: notebook output screenshots & dumps ──
+code/image*.png
+code/image.png
+code/*.md
+code/temp
+
+# ── Internal working docs (AI prompts, not part of submission) ──
+docs/instructions_for_writing_paper*.md
+docs/Opus47_Briefing_Prompt.md
+
+# ── Root-level one-off files ──
+convert_docx_to_md.py
+
+# ── Old draft notebook exports (superseded by fallnet_notebook.py) ──
+code/nodebookcode.py
+code/notebookcode2.py
+code/read_ipynb.py
+
+# ── ONNX / TFLite model files (reproducible) ──
+*.onnx
+*.tflite
+*.npy
+*.npz
+*.pth
+*.h5
+
+# ── Logs text files are kept, but notebook ipynb are not ──
+# logs/*.txt  ← these ARE tracked (lightweight, important for reproducibility)
