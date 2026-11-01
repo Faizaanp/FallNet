@@ -73,6 +73,7 @@ def pretrain_source(store: Store, uni: dict, seed: int, readout="hn", model_name
     cfg = {**C.PRETRAIN, **(cfg or {})}
     name = f"src_{model_name}_{readout}_{norm}_s{seed}"
     if os.path.exists(store.ckpt_path(name)):
+        print(f"  [{name}] (cached from previous run)", flush=True)
         return name
     T.set_seed(seed)
     Xtr, Xva, Xte = uni["X_train"], uni["X_val"], uni["X_test"]
@@ -94,6 +95,7 @@ def pretrain_source(store: Store, uni: dict, seed: int, readout="hn", model_name
     store.append(dict(kind="pretrain", name=name, seed=seed, readout=readout, model=model_name, norm=norm,
                       val_acc=best, test_acc=test_acc, best_epoch=best_ep, epochs_run=hist["epochs_run"],
                       seconds=hist["seconds"], params=M.count_params(model)))
+    print(f"  [{name}] best_ep={best_ep}/{hist['epochs_run']} | val_acc={best:.4f} | test_acc={test_acc:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return name
 
 
@@ -137,6 +139,7 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
                  tags=None, save_model=False, device=None, verbose=False):
     """Fine-tune (source ckpt name) or train from scratch (source=None) on SisFall-like Windows."""
     if store.done(run_id):
+        print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
     cfg = {**C.FINETUNE, **(cfg or {})}
     T.set_seed(seed)
@@ -179,6 +182,8 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
                         num_classes=1, source=source),
                    store.ckpt_path(run_id))
     store.append(row)
+    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
+    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return row
 
 
@@ -191,6 +196,7 @@ def qat_run(store: Store, sf: D.Windows, split: dict, base_ckpt_name: str, *, ru
     scope='full_manual' -> Full QAT (ManualBiGRU + CNN + SE + head all fake-quantized).
     """
     if store.done(run_id):
+        print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
     T.set_seed(seed)
     tr = sf.select_subjects(split["train"])
@@ -242,6 +248,8 @@ def qat_run(store: Store, sf: D.Windows, split: dict, base_ckpt_name: str, *, ru
                     readout=ck.get("readout", "hn"), model=ck.get("model", "fallnet")),
                store.ckpt_path(run_id))
     store.append(row)
+    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
+    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return row
 
 
@@ -249,6 +257,7 @@ def classical_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed
                   kind: str = "threshold"):
     """Evaluate classical baseline ('threshold' peak-|a| detector or 'rf' 36-feature Random Forest)."""
     if store.done(run_id):
+        print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
     t0 = time.time()
     tr = sf.select_subjects(split["train"])
@@ -270,6 +279,8 @@ def classical_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed
                seconds=time.time() - t0, **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
+    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
+    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return row
 
 
@@ -277,6 +288,7 @@ def zero_shot_run(store: Store, target_sf: D.Windows, target_split: dict, source
                   run_id: str, seed: int = 0):
     """Evaluate a binary model trained on one dataset directly on another dataset (zero-shot)."""
     if store.done(run_id):
+        print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
     ck = torch.load(store.ckpt_path(source_ckpt_name), map_location="cpu", weights_only=False)
     mean, std = ck["mean"], ck["std"]
@@ -292,6 +304,8 @@ def zero_shot_run(store: Store, target_sf: D.Windows, target_split: dict, source
                model=ck.get("model", "fallnet"), readout=ck.get("readout", "hn"), **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
+    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
+    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return row
 
 
@@ -300,6 +314,7 @@ def onnx_eval_run(store: Store, onnx_path: str, sf: D.Windows, split: dict,
                   seed: int = 0, bs: int = 512):
     """Evaluate an exported ONNX variant and persist its val/test predictions in ``store``."""
     if store.done(run_id):
+        print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
     va = sf.select_subjects(split["val"])
     te = sf.select_subjects(split["test"])
@@ -317,6 +332,8 @@ def onnx_eval_run(store: Store, onnx_path: str, sf: D.Windows, split: dict,
                audit=aud, **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
+    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
+    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
     return row
 
 
