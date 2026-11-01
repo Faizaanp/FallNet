@@ -32,7 +32,9 @@ to put on py/
 # ── Model Weights (reproducible from training) ──
 models/
 
-# ── Kaggle Notebook Outputs ──
+# ── Kaggle credentials and Notebook Outputs ──
+kaggle.json
+.kaggle/
 logs/*.ipynb
 logs/download*.txt
 *.ipynb
