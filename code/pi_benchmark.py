@@ -159,7 +159,8 @@ def profile_operator_breakdown(model_path: str, X_test: np.ndarray, threads: int
         sess.run(None, {inp: X_test[i % len(X_test): (i % len(X_test)) + 1].astype(np.float32)})
     prof_file = sess.end_profiling()
     try:
-        events = json.load(open(prof_file))
+        with open(prof_file, "r", encoding="utf-8") as f:
+            events = json.load(f)
     finally:
         if os.path.exists(prof_file):
             os.remove(prof_file)
@@ -253,8 +254,9 @@ def benchmark_tflite_optional(X_test: np.ndarray, n_warmup: int = 100, n_trials:
 
 def main():
     parser = argparse.ArgumentParser(description="Raspberry Pi 4 ONNX & TFLite Benchmark Suite")
-    parser.add_argument("--data", default="X_test_sisfall.npy", help="Path to X_test_sisfall.npy")
-    parser.add_argument("--labels", default="y_test_sisfall.npy", help="Path to y_test_sisfall.npy")
+    parser.add_argument("--data", "--x_test", dest="data", default="X_test_sisfall.npy", help="Path to X_test_sisfall.npy")
+    parser.add_argument("--labels", "--y_test", dest="labels", default="y_test_sisfall.npy", help="Path to y_test_sisfall.npy")
+    parser.add_argument("--models_dir", default=".", help="Directory containing ONNX models (e.g. ./seed42)")
     parser.add_argument("--host_ref", default="host_reference_logits.npz", help="Host reference logits")
     parser.add_argument("--warmup", type=int, default=100, help="Warmup iterations (>= 100)")
     parser.add_argument("--trials", type=int, default=1000, help="Timed benchmark iterations")
@@ -269,14 +271,29 @@ def main():
     print(f" Clock: {telem_start['freq_mhz']} MHz | Throttled: {telem_start['throttled_hex']} | Temp: {telem_start['temp_c']}°C")
     print("=" * 78)
 
-    if not os.path.exists(args.data):
-        print(f"Error: {args.data} not found. Copy files from Kaggle's to_put_on_pi/ folder.")
+    def find_file(p):
+        if os.path.exists(p):
+            return p
+        cand = os.path.join(args.models_dir, p)
+        if os.path.exists(cand):
+            return cand
+        cand = os.path.join(args.models_dir, os.path.basename(p))
+        if os.path.exists(cand):
+            return cand
+        return p
+
+    data_file = find_file(args.data)
+    if not os.path.exists(data_file):
+        print(f"Error: {args.data} (or {data_file}) not found. Copy files from Kaggle's to_put_on_pi/ folder.")
         return
 
-    X_test = np.load(args.data)
-    y_test = np.load(args.labels) if os.path.exists(args.labels) else None
-    host_ref = dict(np.load(args.host_ref)) if os.path.exists(args.host_ref) else None
-    print(f"Loaded X_test: {X_test.shape} ({X_test.nbytes / 1024:.1f} KB)")
+    labels_file = find_file(args.labels)
+    host_ref_file = find_file(args.host_ref)
+
+    X_test = np.load(data_file)
+    y_test = np.load(labels_file) if os.path.exists(labels_file) else None
+    host_ref = dict(np.load(host_ref_file)) if os.path.exists(host_ref_file) else None
+    print(f"Loaded X_test: {X_test.shape} ({X_test.nbytes / 1024:.1f} KB) from {data_file}")
 
     MODELS = {
         "True FP32 (ManualBiGRU)":             "fallnet_manual_fp32.onnx",
@@ -292,7 +309,8 @@ def main():
     }
 
     results = {"telemetry": telem_start, "benchmarks": {}, "op_profiling_ms": {}}
-    for name, path in MODELS.items():
+    for name, rel_path in MODELS.items():
+        path = find_file(rel_path)
         if not os.path.exists(path):
             continue
         file_kb, weight_kb = get_model_size_info(path)
@@ -321,7 +339,7 @@ def main():
         print("\nTFLite (XNNPACK) results:", tfl)
 
     results["telemetry_end"] = read_telemetry()
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(results, f, indent=2)
     print(f"\nSaved complete benchmark results to {args.out}")
 

@@ -215,11 +215,12 @@ class FallNet(nn.Module):
         m.gru_impl = "manual"
         return m.eval()
 
-    def replace_head(self, num_classes: int):
+    def replace_head(self, num_classes: int, keep_fc1: bool = False):
         in_f = self.classifier[0].in_features
         hid = self.classifier[0].out_features
+        fc1 = self.classifier[0] if keep_fc1 else nn.Linear(in_f, hid)
         self.classifier = nn.Sequential(
-            nn.Linear(in_f, hid), nn.ReLU(), nn.Dropout(0.3), nn.Linear(hid, num_classes))
+            fc1, nn.ReLU(), nn.Dropout(0.3), nn.Linear(hid, num_classes))
         return self
 
 
@@ -238,6 +239,13 @@ class BaselineCNN(nn.Module):
 
     def forward(self, x):
         return self.net(x.permute(0, 2, 1))
+
+    def replace_head(self, num_classes: int, keep_fc1: bool = False):
+        fc1 = self.net[10]
+        c, h = fc1.in_features, fc1.out_features
+        self.net[10] = fc1 if keep_fc1 else nn.Linear(c, h)
+        self.net[13] = nn.Linear(h, num_classes)
+        return self
 
 
 class CNNLSTM(nn.Module):
@@ -260,6 +268,14 @@ class CNNLSTM(nn.Module):
         _, (h_n, _) = self.lstm(f)
         h = torch.cat([h_n[0], h_n[1]], dim=1)
         return self.classifier(h)
+
+    def replace_head(self, num_classes: int, keep_fc1: bool = False):
+        in_f = self.classifier[0].in_features
+        hid = self.classifier[0].out_features
+        fc1 = self.classifier[0] if keep_fc1 else nn.Linear(in_f, hid)
+        self.classifier = nn.Sequential(
+            fc1, nn.ReLU(), nn.Dropout(0.3), nn.Linear(hid, num_classes))
+        return self
 
 
 # --------------------------------------------------------------------------

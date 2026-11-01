@@ -71,6 +71,13 @@ code/nodebookcode.py
 code/notebookcode2.py
 code/read_ipynb.py
 
+# ── Generated results directories (reproducible from runs) ──
+results/runs/
+results/ckpt/
+results/figures/
+results/onnx/
+results/tables_and_figures/
+
 # ── ONNX / TFLite model files (reproducible) ──
 *.onnx
 *.tflite

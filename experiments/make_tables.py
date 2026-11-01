@@ -15,6 +15,25 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
+import sys
+
+# Ensure repository root is on sys.path
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# Ensure UTF-8 console output on Windows to prevent UnicodeEncodeError on mathematical symbols
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 import numpy as np
 import pandas as pd
@@ -223,7 +242,8 @@ def build_table_quantization(store: R.Store):
 
     sens_p = os.path.join(store.out, "layer_sensitivity.json")
     if os.path.exists(sens_p):
-        sens = json.load(open(sens_p))
+        with open(sens_p, "r", encoding="utf-8") as f:
+            sens = json.load(f)
         out.append("\n#### Table III-B — Per-Block Quantization Sensitivity (Single Block Quantized to INT8, Others FP32)")
         out.append(f"*FP32 Baseline Window F1 = {sens['fp32_baseline']['f1']:.4f}, AUPRC = {sens['fp32_baseline']['auprc']:.4f}*")
         out.append("| Architectural Block | Quantized Nodes | Block INT8 Share | Window F1 | ΔF1 vs FP32 | Window AUPRC | ΔAUPRC |")
@@ -239,11 +259,14 @@ def build_table_quantization(store: R.Store):
 # ------------------------------------------------------------------ Table IV: Pi 4 Benchmark
 def build_table_pi_benchmark(store: R.Store):
     pi_p = os.path.join(store.out, "pi_benchmark_results.json")
+    if not os.path.exists(pi_p):
+        pi_p = os.path.join(store.out, "pi4_benchmark_results.json")
     out = ["### Table IV — Raspberry Pi 4 Deployment Benchmark (Broadcom BCM2711, Cortex-A72)"]
     if not os.path.exists(pi_p):
         out.append("*(Copy `pi_benchmark_results.json` from the Raspberry Pi 4 into the output directory to populate Table IV.)*")
         return "\n".join(out)
-    d = json.load(open(pi_p))
+    with open(pi_p, "r", encoding="utf-8") as f:
+        d = json.load(f)
     tel = d.get("telemetry", {})
     out.append(
         f"*Hardware Telemetry: Clock = {tel.get('freq_mhz')} MHz | "
@@ -408,7 +431,8 @@ def build_table_kfall_and_diagnostics(store: R.Store):
     # 3. Robustness sweep
     rob_p = os.path.join(store.out, "robustness.json")
     if os.path.exists(rob_p):
-        rob = json.load(open(rob_p))
+        with open(rob_p, "r", encoding="utf-8") as f:
+            rob = json.load(f)
         out.append("\n#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test)")
         out.append("| Perturbation | Level | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
         out.append("|---|---|---:|---:|---:|---:|---:|")
@@ -442,8 +466,41 @@ def generate_figures(store: R.Store, fig_dir: str):
         ax2.set_xlabel("Recall (Sensitivity)"); ax2.set_ylabel("Precision")
         ax2.set_title("Window-Level Precision-Recall Curve"); ax2.legend(); ax2.grid(alpha=0.3)
         plt.tight_layout()
-        plt.savefig(os.path.join(fig_dir, "figure_roc_pr_curves.png"), dpi=200)
+        for fname in ("fig_roc_pr.png", "fig_roc_pr.pdf", "figure_roc_pr_curves.png"):
+            plt.savefig(os.path.join(fig_dir, fname), dpi=300)
         plt.close(fig)
+        print(f"Saved ROC/PR curves to {fig_dir} (PNG & PDF @ 300 DPI)")
+
+
+def export_markdown_tables_to_csv(md_text: str, out_dir: str):
+    """Parse markdown tables and save each as an individual clean CSV."""
+    import re
+    os.makedirs(out_dir, exist_ok=True)
+    sections = re.split(r'\n(?=#{2,4}\s+)', md_text)
+    table_idx = 0
+    for sec in sections:
+        lines = [line.strip() for line in sec.strip().split("\n") if line.strip()]
+        title = "table"
+        for line in lines:
+            if line.startswith("#"):
+                clean = re.sub(r'[^a-zA-Z0-9_-]+', '_', line.strip('#').strip().lower()).strip('_')
+                if clean:
+                    title = clean[:50]
+                break
+        tbl_lines = [l for l in lines if l.startswith("|") and l.endswith("|")]
+        if len(tbl_lines) >= 3 and "---" in tbl_lines[1]:
+            header = [c.strip() for c in tbl_lines[0].strip("|").split("|")]
+            rows = []
+            for row_line in tbl_lines[2:]:
+                cells = [c.strip() for c in row_line.strip("|").split("|")]
+                cells = [re.sub(r'[*`]', '', c) for c in cells]
+                if len(cells) == len(header):
+                    rows.append(cells)
+            if rows:
+                table_idx += 1
+                df = pd.DataFrame(rows, columns=[re.sub(r'[*`]', '', h) for h in header])
+                csv_path = os.path.join(out_dir, f"{table_idx:02d}_{title}.csv")
+                df.to_csv(csv_path, index=False, encoding="utf-8")
 
 
 def build_all_markdown(store: R.Store) -> str:
@@ -462,19 +519,31 @@ def build_all_markdown(store: R.Store) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Generate all manuscript tables from saved runs")
-    parser.add_argument("--out_dir", default=C.OUT_DIR, help="Path to fallnet_out directory")
-    parser.add_argument("--write_md", default=None, help="Optional markdown file to write full report")
+    parser.add_argument("--out_dir", "--results_dir", dest="out_dir", default=C.OUT_DIR,
+                        help="Path to results/fallnet_out directory")
+    parser.add_argument("--write_md", nargs="?", const="docs/manuscript_v2/generated_tables.md", default=None,
+                        help="Optional markdown file to write full report (default if passed without value: docs/manuscript_v2/generated_tables.md)")
     parser.add_argument("--plots", action="store_true", help="Generate ROC/PR figures")
     args = parser.parse_args()
 
     store = R.Store(args.out_dir)
     md = build_all_markdown(store)
     print(md)
+
+    tables_dir = os.path.join(args.out_dir, "tables_and_figures")
+    os.makedirs(tables_dir, exist_ok=True)
+    all_tables_md = os.path.join(tables_dir, "all_tables.md")
+    with open(all_tables_md, "w", encoding="utf-8") as f:
+        f.write(md)
+    print(f"\nSaved all markdown tables to: {all_tables_md}")
+    export_markdown_tables_to_csv(md, tables_dir)
+    print(f"Exported individual table CSVs to: {tables_dir}")
+
     if args.write_md:
         os.makedirs(os.path.dirname(os.path.abspath(args.write_md)), exist_ok=True)
         with open(args.write_md, "w", encoding="utf-8") as f:
             f.write(md)
-        print(f"\nSaved full markdown report to: {args.write_md}")
+        print(f"Saved copy of markdown report to: {args.write_md}")
     if args.plots:
         generate_figures(store, os.path.join(args.out_dir, "figures"))
 
