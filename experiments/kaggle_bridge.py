@@ -47,6 +47,10 @@ def build_code_bundle_b64() -> str:
             p = REPO_ROOT / extra
             if p.exists():
                 zf.write(p, extra)
+        # Also write kaggle_run_all.py at top level to avoid collision with standard library 'code' module
+        kr_path = REPO_ROOT / "code" / "kaggle_run_all.py"
+        if kr_path.exists():
+            zf.write(kr_path, "kaggle_run_all.py")
     buf.seek(0)
     return base64.b64encode(buf.read()).decode("ascii")
 
@@ -224,7 +228,16 @@ if kf_root:
     C.KFALL_ROOT = kf_root
 C.OUT_DIR = "/kaggle/working/fallnet_out"
 
-from code import kaggle_run_all
+import importlib.util
+run_all_path = "/kaggle/working/kaggle_run_all.py"
+if not os.path.exists(run_all_path):
+    run_all_path = "/kaggle/working/code/kaggle_run_all.py"
+
+spec = importlib.util.spec_from_file_location("kaggle_run_all", run_all_path)
+kaggle_run_all = importlib.util.module_from_spec(spec)
+sys.modules["kaggle_run_all"] = kaggle_run_all
+spec.loader.exec_module(kaggle_run_all)
+
 try:
     kaggle_run_all.run_pipeline(stage="{stage}", n_seeds={seeds}, n_ablation_seeds={ab_seeds})
 except Exception as e:
