@@ -291,7 +291,21 @@ def main():
                                  "kfall", "quant_qat_robustness", "tables"])
     parser.add_argument("--seeds", type=int, default=10, help="Number of primary transfer seeds")
     parser.add_argument("--ablation_seeds", type=int, default=3, help="Number of ablation seeds")
+    parser.add_argument("--sisfall", default=None, help="Optional SisFall dataset root directory")
+    parser.add_argument("--unimib", default=None, help="Optional UniMiB SHAR dataset directory")
+    parser.add_argument("--kfall", default=None, help="Optional KFall dataset directory")
+    parser.add_argument("--out", default=None, help="Optional output directory")
     args = parser.parse_args()
+
+    if args.sisfall:
+        C.SISFALL_ROOT = args.sisfall
+    if args.unimib:
+        C.UNIMIB_PATH = args.unimib
+    if args.kfall:
+        C.KFALL_ROOT = args.kfall
+    if args.out:
+        C.OUT_DIR = args.out
+
     run_pipeline(stage=args.stage, n_seeds=args.seeds, n_ablation_seeds=args.ablation_seeds)
 
 

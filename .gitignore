@@ -35,6 +35,7 @@ models/
 # ── Kaggle credentials and Notebook Outputs ──
 kaggle.json
 .kaggle/
+kaggle_deployment/
 logs/*.ipynb
 logs/download*.txt
 *.ipynb

@@ -2,14 +2,52 @@
 same code runs on Kaggle, locally and on the Pi."""
 import os
 
-# ---- data locations (Kaggle defaults) -------------------------------------
+# ---- data locations (Kaggle defaults with auto-discovery) -----------------
+def _find_candidate_dir(candidates, default):
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    return default
+
 SISFALL_ROOT = os.environ.get(
-    "SISFALL_ROOT", "/kaggle/input/datasets/nvnikhil0001/sis-fall-original-dataset/SisFall_dataset")
+    "SISFALL_ROOT",
+    _find_candidate_dir([
+        "/kaggle/input/sisfall/SisFall_dataset/SisFall_dataset",
+        "/kaggle/input/sisfall/SisFall_dataset",
+        "/kaggle/input/sisfall",
+        "/kaggle/input/datasets/faizaanpochi/sisfall/SisFall_dataset/SisFall_dataset",
+        "/kaggle/input/datasets/faizaanpochi/sisfall/SisFall_dataset",
+        "/kaggle/input/datasets/faizaanpochi/sisfall",
+        "/kaggle/input/datasets/nvnikhil0001/sis-fall-original-dataset/SisFall_dataset",
+        "data/sisfall/SisFall_dataset",
+        "data/sisfall",
+    ], "/kaggle/input/sisfall")
+)
+
 UNIMIB_PATH = os.environ.get(
-    "UNIMIB_PATH", "/kaggle/input/datasets/wangboluo/unimib-shar-dataset")
+    "UNIMIB_PATH",
+    _find_candidate_dir([
+        "/kaggle/input/unimib-shar-dataset",
+        "/kaggle/input/datasets/wangboluo/unimib-shar-dataset",
+        "/kaggle/input/unimib-shar-dataset/UniMiB-SHAR/data",
+        "/kaggle/input/unimib-shar/UniMiB-SHAR/data",
+        "data/unimib",
+    ], "/kaggle/input/unimib-shar-dataset")
+)
+
 # KFall mirror: https://www.kaggle.com/datasets/usmanabbasi2002/kfall-dataset
-# Point this at the folder that contains SensorData/ and LabelData/ (run inspect_kfall()).
-KFALL_ROOT = os.environ.get("KFALL_ROOT", "/kaggle/input/kfall-dataset/KFall Dataset")
+KFALL_ROOT = os.environ.get(
+    "KFALL_ROOT",
+    _find_candidate_dir([
+        "/kaggle/input/kfall-dataset/KFall Dataset/KFall Dataset",
+        "/kaggle/input/kfall-dataset/KFall Dataset",
+        "/kaggle/input/kfall-dataset",
+        "/kaggle/input/datasets/usmanabbasi2002/kfall-dataset/KFall Dataset",
+        "/kaggle/input/datasets/usmanabbasi2002/kfall-dataset",
+        "data/kfall",
+    ], "/kaggle/input/kfall-dataset")
+)
+
 OUT_DIR = os.environ.get("FALLNET_OUT", "/kaggle/working/fallnet_out")
 
 # ---- signal processing (unchanged from the submitted paper) ---------------
