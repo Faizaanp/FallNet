@@ -47,10 +47,13 @@ def build_code_bundle_b64() -> str:
             p = REPO_ROOT / extra
             if p.exists():
                 zf.write(p, extra)
-        # Also write kaggle_run_all.py at top level to avoid collision with standard library 'code' module
+        # Also write kaggle_run_all.py and pi_benchmark.py at top level
         kr_path = REPO_ROOT / "code" / "kaggle_run_all.py"
         if kr_path.exists():
             zf.write(kr_path, "kaggle_run_all.py")
+        pi_path = REPO_ROOT / "code" / "pi_benchmark.py"
+        if pi_path.exists():
+            zf.write(pi_path, "pi_benchmark.py")
     buf.seek(0)
     return base64.b64encode(buf.read()).decode("ascii")
 

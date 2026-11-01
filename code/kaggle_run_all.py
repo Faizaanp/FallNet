@@ -284,8 +284,11 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
         np.save(os.path.join(pi_dir, "y_test_sisfall.npy"), te_sf.y)
         np.savez(os.path.join(pi_dir, "norm_stats.npz"), mean=mean, std=std)
         np.savez(os.path.join(pi_dir, "host_reference_logits.npz"), **host_preds)
-        shutil.copy2(os.path.join(os.path.dirname(__file__), "pi_benchmark.py"),
-                     os.path.join(pi_dir, "pi_benchmark.py"))
+        src_pi = os.path.join(os.path.dirname(__file__), "pi_benchmark.py")
+        if not os.path.exists(src_pi):
+            src_pi = os.path.join(os.path.dirname(__file__), "code", "pi_benchmark.py")
+        if os.path.exists(src_pi):
+            shutil.copy2(src_pi, os.path.join(pi_dir, "pi_benchmark.py"))
 
     # ------------------------------------------------------------------ Stage 6: Tables & Plots
     if stage in ("all", "tables"):
