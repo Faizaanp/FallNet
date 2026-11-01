@@ -1,67 +1,87 @@
-# FallNet — Transfer Learning and Quantization for TinyML Fall Detection
+# FallNet: Pre-training and Quantization of a Sub-20K-Parameter Fall Detector on Raspberry Pi 4
 
-> **Paper**: *Transfer Learning and Quantization Behavior of a TinyML Fall Detection Architecture on Commodity ARM Hardware*  
-> **Target Journal**: Applied Computing and Informatics (Emerald)
+> **Paper**: *Pre-training and Quantization of a Sub-20K-Parameter Fall Detector on Raspberry Pi 4*  
+> **Status**: Comprehensive experimental extension of the manuscript under review at *Journal of Edge Computing (JEC)*  
+> **Target Release**: Preprint & Revised Manuscript Submission
 
-## Overview
+---
 
-FallNet is a ~19.6K-parameter neural network for accelerometer-based fall detection, combining:
-- **Depthwise-separable 1D convolutions** (MobileNet-style)
-- **Squeeze-and-Excitation (SE) channel attention**
-- **Bidirectional GRU** for temporal modeling
+## 1. Overview
 
-This repository contains the full training pipeline, quantization workflow, edge hardware benchmarking code, and manuscript drafts.
+FallNet is a compact, sub-20K-parameter neural network (~19.6K parameters) designed for wearable accelerometer-based fall detection:
+- **Depthwise-separable 1D convolutions** (MobileNet-style feature extraction)
+- **Squeeze-and-Excitation (SE) channel attention** for sensor axis recalibration
+- **Bidirectional GRU** for capturing pre-impact, impact, and post-fall phases
+- **Parameter budget strictly capped at $\le 19,935$ parameters** across all variants
 
-## Research Questions
+This repository contains the overhauled research suite, addressing referee feedback on:
+1. **BiGRU Readout**: Corrected concatenation of both forward and backward hidden states (`[h_fwd, h_bwd]`).
+2. **True INT8 Quantization**: Audited graph export (`ManualBiGRU`) where recurrent operators are unrolled into standard quantizable GEMM/MatMul layers, achieving **86.5% true INT8 weight representation** (versus 18.4% in legacy models where the GRU remained in FP32).
+3. **Statistical Power**: 10 independent random seeds, Wilcoxon signed-rank tests, and Two One-Sided Tests (TOST) for equivalence testing.
+4. **Architectural Baselines & Ablations**: Parameter-matched `BaselineCNN` (~18.4K params), architectural component ablations (SE attention, BiGRU), and size scaling (FallNet-XS at ~5.2K, FallNet-S at ~10.7K, FallNet-Full at ~19.6K).
+5. **Cross-Dataset Validation**: Multi-dataset evaluation on SisFall and KFall.
+6. **Edge Hardware Benchmarking**: Benchmarking on a Raspberry Pi 4 Model B (4 GB) evaluating 1-thread vs 4-threads execution and CPU throttling telemetry.
 
-| RQ | Question | Finding |
-|---|---|---|
-| **RQ1** | Does pre-training on UniMiB SHAR improve fall detection on SisFall? | No statistically significant advantage (6-seed ablation) |
-| **RQ2** | How do FP32 / INT8 / INT8-DR trade off on Raspberry Pi 4? | Quantization does NOT reduce latency for this tiny model |
+---
 
-## Repository Structure
+## 2. Repository Structure
 
 ```
-FallNet/
+paper1/
+├── fallnet/                     # Core reusable library
+│   ├── config.py                # Hyperparameters, splits, paths
+│   ├── models.py                # FallNet, ManualBiGRU, BaselineCNN, scaled models
+│   ├── data.py                  # SisFall, UniMiB, and KFall data loaders
+│   ├── train.py                 # Training loops, mixed precision, fine-tuning recipes
+│   ├── quant.py                 # ONNX export, quantization, and graph auditing
+│   ├── evaluate.py              # Window & trial metrics, TOST, Wilcoxon, calibration
+│   └── runner.py                # Resumable experiment execution & artifact logging
+├── experiments/
+│   ├── audit_quant_structure.py # Graph inspection verifying INT8 operator coverage
+│   └── make_tables.py           # Automated manuscript table generator
+├── tests/                       # Unit test suite (18 passing tests)
+│   ├── test_models.py           # Model parameter counts, MACs, equivalence checks
+│   └── test_evaluate.py         # Metric calculation, trial aggregation, TOST tests
 ├── code/
-│   ├── fallnet_notebook.py          # Main training pipeline (Kaggle)
-│   ├── cell21_tflite_conversion.py  # ONNX export & quantization
-│   ├── pi_benchmark.py              # Raspberry Pi 4 benchmark script
-│   ├── plot_figure_5.py             # Quantization comparison chart
-│   └── update_manuscript.py         # Manuscript update utility
+│   ├── kaggle_run_all.py        # Master pipeline script for Kaggle execution
+│   └── pi_benchmark.py          # Benchmark suite for Raspberry Pi 4
 ├── docs/
-│   ├── Applied_Computing_and_Informatics_Manuscript.md  # Main paper
-│   └── ...                          # Supporting documentation
-├── images/                          # Generated figures for the paper
-└── logs/                            # Training run logs (text)
+│   ├── walkthrough.md           # Step-by-step reproduction and execution guide
+│   ├── reviews/                 # Referee reports and architectural audits
+│   └── submitted/               # Version of record submitted to JEC
+└── images/                      # Generated figures and diagrams
 ```
 
-## Datasets (not included — too large)
+---
 
-| Dataset | Role | Source |
-|---|---|---|
-| **SisFall** | Target dataset | [Kaggle](https://www.kaggle.com/datasets) |
-| **UniMiB SHAR** | Pre-training dataset | [Kaggle](https://www.kaggle.com/datasets) |
+## 3. Quick Start & Execution
 
-## Hardware
+For detailed instructions, refer to the [Walkthrough Guide](docs/walkthrough.md).
 
-- **Training**: Kaggle T4 GPU
-- **Benchmarking**: Raspberry Pi 4 Model B (Cortex-A72, 4 GB RAM, overclocked to 1800 MHz)
+### Run Local Unit Tests:
+```bash
+python -m pytest tests -v
+```
 
-## How to Reproduce
+### Run Quantization Graph Audit:
+```bash
+python -m experiments.audit_quant_structure
+```
 
-1. **Training** (Kaggle): Upload `code/fallnet_notebook.py` cells to a Kaggle notebook with SisFall and UniMiB SHAR datasets attached.
-2. **Quantization**: Run cells 13–14 to export ONNX FP32/INT8/INT8-DR models.
-3. **Pi 4 Benchmark**: Copy ONNX models + test data to Pi 4, run `python3 pi_benchmark.py`.
+### Execute on Kaggle:
+Attach **SisFall**, **UniMiB SHAR**, and **KFall** datasets to a Kaggle GPU notebook, then run:
+```bash
+python code/kaggle_run_all.py
+```
 
-## Key Results
+### Benchmark on Raspberry Pi 4:
+Copy the exported `to_put_on_pi/` directory and `code/pi_benchmark.py` to the Pi, then run:
+```bash
+python3 pi_benchmark.py --trials 1000 --warmup 100
+```
 
-| Variant | Latency (ms) | Size (KB) | F1 (window) |
-|---|---|---|---|
-| ONNX FP32 | **0.399** | 86.4 | 0.7157 |
-| ONNX INT8 (PTQ) | 0.496 | 67.8 | 0.7111 |
-| ONNX INT8-DR | 0.912 | 72.8 | 0.7157 |
+---
 
-## License
+## 4. License
 
-This repository is provided for academic research purposes.
+This project is made available for academic research and peer review.
