@@ -38,18 +38,35 @@ from experiments import make_tables
 
 def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 3):
     t_start = time.time()
-    print("=" * 80)
-    print(f" FallNet Paper Overhaul — Master Pipeline (stage={stage})")
-    print("=" * 80)
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+    if hasattr(sys.stderr, "reconfigure"):
+        try:
+            sys.stderr.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+
+    print("=" * 80, flush=True)
+    print(f" FallNet Paper Overhaul — Master Pipeline (stage={stage})", flush=True)
+    print("=" * 80, flush=True)
 
     device = T.get_device()
-    print(f"Device: {device} | CUDA available: {device.type == 'cuda'}")
+    print(f"Device: {device} | CUDA available: {device.type == 'cuda'}", flush=True)
     out_dir = C.OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
     store = R.Store(out_dir)
 
+    print(f"\n[Config] Active Paths:", flush=True)
+    print(f"  SisFall Root : {C.SISFALL_ROOT} (exists: {os.path.exists(C.SISFALL_ROOT)})", flush=True)
+    print(f"  UniMiB Path  : {C.UNIMIB_PATH} (exists: {os.path.exists(C.UNIMIB_PATH)})", flush=True)
+    print(f"  KFall Root   : {C.KFALL_ROOT} (exists: {os.path.exists(C.KFALL_ROOT)})", flush=True)
+    print(f"  Output Dir   : {out_dir}", flush=True)
+
     # 1. Load SisFall & UniMiB
-    print("\n[Data] Loading SisFall & UniMiB SHAR (cached after first load)...")
+    print("\n[Data] Loading SisFall & UniMiB SHAR (cached after first load)...", flush=True)
     sisfall_cache = os.path.join(out_dir, "sisfall_windows.npz")
     sf_data = D.load_sisfall(root=C.SISFALL_ROOT, cache=sisfall_cache)
     sisfall_split = dict(train=C.TRAIN_SUBJECTS, val=C.VAL_SUBJECTS, test=C.TEST_SUBJECTS)

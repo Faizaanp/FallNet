@@ -141,6 +141,12 @@ def load_sisfall(root=None, subjects=None, peak_radius=C.PEAK_RADIUS, cache=None
             secs[fname] = len(raw) / C.SISFALL_HZ
     out = Windows(np.asarray(X, np.float32), np.asarray(y, np.int32), np.asarray(trial),
                   np.asarray(subj), np.asarray(act), np.asarray(widx, np.int32), secs)
+    if len(out) == 0:
+        raise RuntimeError(
+            f"SisFall loader found 0 windows in '{root}'. "
+            "Please check that the directory contains subject subdirectories (e.g. SA01..SA23, SE01..SE15) "
+            "with raw accelerometer .txt files."
+        )
     if verbose:
         print(f"SisFall: {len(out)} windows, {len(secs)} trials, {len(set(subj))} subjects, "
               f"fall windows {int(out.y.sum())} ({out.y.mean():.1%})")
@@ -195,6 +201,8 @@ def load_unimib(csv_path, to_g="auto"):
     SisFall is in g. ``to_g='auto'`` divides by 9.80665 when the median |a| of the data is
     > 5 (i.e. data are in m/s^2); pass True/False to force.
     """
+    if not os.path.exists(csv_path):
+        raise FileNotFoundError(f"UniMiB CSV file does not exist: {csv_path}")
     df = pd.read_csv(csv_path)
     X, y = [], []
     for _, grp in df.groupby("ID"):
