@@ -200,3 +200,85 @@ def roc_pr_curves(y, probs):
     fpr, tpr, _ = roc_curve(y, probs)
     prec, rec, _ = precision_recall_curve(y, probs)
     return dict(fpr=fpr, tpr=tpr, precision=prec, recall=rec)
+
+
+# ---------------------------------------------------------------- classical baselines
+def threshold_detector_probs(X_train_raw: np.ndarray, y_train: np.ndarray,
+                             X_eval_raw: np.ndarray) -> np.ndarray:
+    """Single-feature peak-acceleration-magnitude detector (calibrated to [0,1] via 1D logistic).
+
+    Since logistic regression on a single feature is strictly monotonic in peak |a|, its ROC/PR
+    curve is identical to raw peak-|a| thresholding while providing well-scaled probabilities.
+    """
+    from sklearn.linear_model import LogisticRegression
+    peak_tr = X_train_raw[:, :, 3].max(axis=1, keepdims=True)
+    peak_ev = X_eval_raw[:, :, 3].max(axis=1, keepdims=True)
+    clf = LogisticRegression(class_weight="balanced")
+    clf.fit(peak_tr, y_train.astype(int))
+    return clf.predict_proba(peak_ev)[:, 1].astype(np.float64)
+
+
+def engineer_time_features(X: np.ndarray) -> np.ndarray:
+    """Extract 9 time-domain features x 4 channels = 36 features per window."""
+    feats = []
+    for c in range(X.shape[2]):
+        xc = X[:, :, c].astype(np.float64)
+        mean = xc.mean(axis=1)
+        std = xc.std(axis=1) + 1e-8
+        mn = xc.min(axis=1)
+        mx = xc.max(axis=1)
+        ptp = mx - mn
+        rms = np.sqrt((xc ** 2).mean(axis=1))
+        z = (xc - mean[:, None]) / std[:, None]
+        skew = (z ** 3).mean(axis=1)
+        kurt = (z ** 4).mean(axis=1)
+        madiff = np.abs(np.diff(xc, axis=1)).mean(axis=1)
+        feats.extend([mean, std, mn, mx, ptp, rms, skew, kurt, madiff])
+    return np.column_stack(feats).astype(np.float32)
+
+
+def classical_rf_probs(X_train: np.ndarray, y_train: np.ndarray,
+                       X_val: np.ndarray, X_test: np.ndarray, seed: int = 0):
+    """Random Forest baseline on 36 engineered time-domain features."""
+    from sklearn.ensemble import RandomForestClassifier
+    ftr = engineer_time_features(X_train)
+    fva = engineer_time_features(X_val)
+    fte = engineer_time_features(X_test)
+    rf = RandomForestClassifier(n_estimators=100, max_depth=12, class_weight="balanced",
+                                random_state=seed, n_jobs=-1)
+    rf.fit(ftr, y_train.astype(int))
+    return rf.predict_proba(fva)[:, 1], rf.predict_proba(fte)[:, 1]
+
+
+# ---------------------------------------------------------------- robustness perturbations
+def _rodrigues_batch(n: int, angle_rad: float, rng: np.random.RandomState) -> np.ndarray:
+    """Sample n random 3x3 rotation matrices each with exact rotation angle ``angle_rad``."""
+    u = rng.randn(n, 3)
+    u = u / (np.linalg.norm(u, axis=1, keepdims=True) + 1e-12)
+    ux, uy, uz = u[:, 0], u[:, 1], u[:, 2]
+    O = np.zeros(n)
+    K = np.stack([
+        np.stack([O, -uz, uy], axis=-1),
+        np.stack([uz, O, -ux], axis=-1),
+        np.stack([-uy, ux, O], axis=-1),
+    ], axis=-2)
+    I = np.broadcast_to(np.eye(3), (n, 3, 3))
+    c, s = np.cos(angle_rad), np.sin(angle_rad)
+    return (I + s * K + (1.0 - c) * (K @ K)).astype(np.float32)
+
+
+def perturb_windows(X_raw: np.ndarray, mean: np.ndarray, std: np.ndarray,
+                    noise_sigma_g: float = 0.0, rot_deg: float = 0.0, seed: int = 0) -> np.ndarray:
+    """Apply sensor-placement 3D rotation (deg) and/or additive Gaussian noise (g) to raw windows,
+    recompute the 4th magnitude channel, and z-score normalize with training (mean, std)."""
+    rng = np.random.RandomState(seed)
+    xyz = X_raw[:, :, :3].astype(np.float32).copy()
+    if rot_deg > 0.0:
+        R = _rodrigues_batch(len(xyz), np.deg2rad(rot_deg), rng)
+        xyz = np.einsum("nlt,ntk->nlk", xyz, R)
+    if noise_sigma_g > 0.0:
+        xyz = xyz + rng.normal(0.0, noise_sigma_g, size=xyz.shape).astype(np.float32)
+    mag = np.sqrt(np.sum(xyz ** 2, axis=2, keepdims=True))
+    out = np.concatenate([xyz, mag], axis=2)
+    return ((out - mean) / (std + 1e-8)).astype(np.float32)
+

@@ -1,202 +1,299 @@
-"""Master Kaggle Execution Pipeline for FallNet Paper Overhaul.
+"""Master Kaggle Execution Pipeline for the FallNet Paper Overhaul.
 
-This standalone script executes the complete experimental suite on Kaggle:
-  1. Verifies hardware (GPU/AMP) and paths (SisFall, UniMiB, KFall).
-  2. Runs structure audit and validates model parameter budgets (<= 19,935 params).
-  3. Pre-trains FallNet on UniMiB SHAR across seeds.
-  4. Evaluates Transfer Learning on SisFall:
-     - Corrected readout (hn) vs Legacy readout (last)
-     - Scratch vs Pretrained across seeds (>= 10 seeds)
-  5. Trains and evaluates BaselineCNN (~18.4K params) across identical seeds.
-  6. Evaluates Size Scaling: FallNet-XS (~5.2K), FallNet-S (~10.7K), FallNet-Full (~19.6K).
-  7. Evaluates KFall dataset (pre-impact control source) & optional cross-dataset.
-  8. Window aggregation sensitivity sweep (n = 1, 2, 3) across all models.
-  9. Exports ONNX models:
-     - FP32 (manual GRU)
-     - Full INT8 PTQ (manual GRU with QOperator)
-     - INT8-DR (dynamic range)
-     - Legacy INT8 (for direct artifact comparison)
-  10. Packs deployment directory for Raspberry Pi 4 benchmarking.
+All runs are idempotent and resumable: completed runs in ``<out_dir>/runs/<run_id>.npz`` are
+automatically skipped on re-run. You can execute all stages at once or one stage at a time:
+
+  python code/kaggle_run_all.py --stage all
+  python code/kaggle_run_all.py --stage pretrain
+  python code/kaggle_run_all.py --stage transfer
+  python code/kaggle_run_all.py --stage baselines_ablations
+  python code/kaggle_run_all.py --stage kfall
+  python code/kaggle_run_all.py --stage quant_qat_robustness
+  python code/kaggle_run_all.py --stage tables
 """
+from __future__ import annotations
+
+import argparse
+import json
 import os
+import shutil
 import sys
 import time
-import json
-import torch
+
 import numpy as np
+import torch
 
 # Ensure repository root is on sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from fallnet import config as C
-from fallnet import models as M
 from fallnet import data as D
 from fallnet import evaluate as E
-from fallnet import train as T
+from fallnet import models as M
 from fallnet import quant as Q
 from fallnet import runner as R
+from fallnet import train as T
 from experiments import make_tables
 
-def main():
+
+def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 3):
+    t_start = time.time()
     print("=" * 80)
-    print(" FallNet Paper Overhaul: Master Pipeline")
+    print(f" FallNet Paper Overhaul — Master Pipeline (stage={stage})")
     print("=" * 80)
 
-    # 1. Device check
     device = T.get_device()
-    print(f"Device: {device} | Mixed precision: {device.type == 'cuda'}")
+    print(f"Device: {device} | CUDA available: {device.type == 'cuda'}")
     out_dir = C.OUT_DIR
     os.makedirs(out_dir, exist_ok=True)
     store = R.Store(out_dir)
 
-    # 2. Inspect datasets
-    print("\n[Step 1/8] Checking Datasets...")
-    print(f"SisFall Root: {C.SISFALL_ROOT} (exists: {os.path.exists(C.SISFALL_ROOT)})")
-    print(f"UniMiB Root:  {C.UNIMIB_PATH} (exists: {os.path.exists(C.UNIMIB_PATH)})")
-    print(f"KFall Root:   {C.KFALL_ROOT} (exists: {os.path.exists(C.KFALL_ROOT)})")
-
-    # Load SisFall (or cached)
+    # 1. Load SisFall & UniMiB
+    print("\n[Data] Loading SisFall & UniMiB SHAR (cached after first load)...")
     sisfall_cache = os.path.join(out_dir, "sisfall_windows.npz")
     sf_data = D.load_sisfall(root=C.SISFALL_ROOT, cache=sisfall_cache)
     sisfall_split = dict(train=C.TRAIN_SUBJECTS, val=C.VAL_SUBJECTS, test=C.TEST_SUBJECTS)
 
-    # Load UniMiB
     unimib_cache = os.path.join(out_dir, "unimib_arrays.npz")
     uni_data = R.load_unimib_arrays(path=C.UNIMIB_PATH, cache=unimib_cache)
 
-    # Check KFall if available
-    kfall_data = None
-    if os.path.exists(C.KFALL_ROOT):
-        try:
-            print("\nInspecting KFall Dataset...")
-            kfall_cache = os.path.join(out_dir, "kfall_windows.npz")
-            kfall_data = D.load_kfall(root=C.KFALL_ROOT, cache=kfall_cache)
-        except Exception as e:
-            print(f"Note: KFall loading encountered: {e}. KFall experiments can be skipped or configured.")
-
-    # 3. Model Architecture Verification & Parameter Budget Check
-    print("\n[Step 2/8] Verifying Model Architectures & Parameter Budgets...")
-    for name in ["fallnet", "fallnet_S", "fallnet_XS", "baseline_cnn"]:
+    # Verify parameter budgets up front
+    print("\n[Arch] Verifying Parameter Budgets (<= 19,935) & Analytical Hardware Profiles...")
+    for name in M.ALL_MODEL_NAMES:
         m = M.build_model(name)
         params = M.assert_budget(m, name)
-        macs = M.count_macs(m)
-        print(f"  {name:<15}: {params:>6,} params | {macs['total']:>8,} MACs (GRU: {macs['gru']:>7,})")
+        hp = M.hardware_profile(m)
+        print(f"  {name:<20}: {params:>6,} params | {hp['macs']['total']:>7,} MACs | "
+              f"Peak SRAM FP32/INT8: {hp['peak_activation_kb_fp32']:.1f}/{hp['peak_activation_kb_int8']:.1f} KB")
 
-    # 4. Phase 1: Pre-training Source Models (UniMiB 17-class)
-    print("\n[Step 3/8] Pre-training on UniMiB SHAR (17-class)...")
-    seeds = C.SEEDS[:10]  # Run 10 seeds as agreed
-    pretrain_sources = {}
-    for s in seeds:
-        # Pretrain with corrected readout (hn)
-        src_name = R.pretrain_source(store, uni_data, seed=s, readout="hn", model_name="fallnet", device=device)
-        pretrain_sources[s] = src_name
+    seeds = C.SEEDS[:n_seeds]
+    six_seeds = C.SEEDS[:min(6, n_seeds)]
+    ab_seeds = C.SEEDS[:n_ablation_seeds]
 
-    # Also pretrain one seed with legacy readout for ablation comparison
-    legacy_src_name = R.pretrain_source(store, uni_data, seed=0, readout="last", model_name="fallnet", device=device)
+    # ------------------------------------------------------------------ Stage 1: Pretrain
+    pretrain_hn = {s: f"src_fallnet_hn_own_s{s}" for s in seeds}
+    pretrain_last = {s: f"src_fallnet_last_own_s{s}" for s in six_seeds}
+    if stage in ("all", "pretrain"):
+        print(f"\n[Stage 1] Pre-training on UniMiB SHAR (17-class): {len(seeds)} seeds (hn) + {len(six_seeds)} seeds (legacy last)...")
+        for s in seeds:
+            pretrain_hn[s] = R.pretrain_source(store, uni_data, seed=s, readout="hn", model_name="fallnet", device=device)
+        for s in six_seeds:
+            pretrain_last[s] = R.pretrain_source(store, uni_data, seed=s, readout="last", model_name="fallnet", device=device)
 
-    # 5. Phase 2: SisFall Transfer Learning Ablation
-    print("\n[Step 4/8] Running SisFall Transfer Learning Ablation across seeds...")
-    for s in seeds:
-        # A. Pretrained with corrected readout
-        run_pt = f"sisfall_pt_hn_s{s}"
-        R.finetune_run(store, sf_data, sisfall_split, run_id=run_pt, seed=s, model_name="fallnet",
-                       readout="hn", source=pretrain_sources[s], recipe="full", device=device,
-                       save_model=(s == 0))
-
-        # B. Scratch with corrected readout
-        run_sc = f"sisfall_sc_hn_s{s}"
-        R.finetune_run(store, sf_data, sisfall_split, run_id=run_sc, seed=s, model_name="fallnet",
-                       readout="hn", source=None, recipe="full", device=device,
-                       save_model=(s == 0))
-
-    # Readout Ablation on Seed 0: 'hn' vs 'last'
-    print("\n[Readout Check] Comparing corrected 'hn' vs legacy 'last' on Seed 0...")
-    R.finetune_run(store, sf_data, sisfall_split, run_id="sisfall_pt_legacy_last_s0", seed=0,
-                   model_name="fallnet", readout="last", source=legacy_src_name, recipe="full",
-                   device=device)
-    R.finetune_run(store, sf_data, sisfall_split, run_id="sisfall_sc_legacy_last_s0", seed=0,
-                   model_name="fallnet", readout="last", source=None, recipe="full",
-                   device=device)
-
-    # 6. BaselineCNN Evaluation (matched ~18.4K params)
-    print("\n[Step 5/8] Evaluating BaselineCNN across seeds...")
-    for s in seeds[:6]:
-        run_base = f"sisfall_baseline_cnn_s{s}"
-        R.finetune_run(store, sf_data, sisfall_split, run_id=run_base, seed=s,
-                       model_name="baseline_cnn", readout="hn", source=None, recipe="full",
-                       device=device)
-
-    # 7. Model Size Scaling Study (XS, S, Full)
-    print("\n[Step 6/8] Evaluating Model Size Scaling (XS, S, Full)...")
-    for s in seeds[:3]:
-        for scale in ["fallnet_XS", "fallnet_S"]:
-            run_scale = f"sisfall_scale_{scale}_s{s}"
-            R.finetune_run(store, sf_data, sisfall_split, run_id=run_scale, seed=s,
-                           model_name=scale, readout="hn", source=None, recipe="full",
-                           device=device)
-
-    # 8. KFall Experiments (if dataset loaded)
-    if kfall_data is not None and len(kfall_data) > 0:
-        print("\n[Step 7/8] Evaluating on KFall Dataset (Control Source)...")
-        kf_split = D.kfall_subject_split(kfall_data, seed=0)
-        for s in seeds[:3]:
-            run_kf = f"kfall_sc_hn_s{s}"
-            R.finetune_run(store, kfall_data, kf_split, run_id=run_kf, seed=s,
+    # ------------------------------------------------------------------ Stage 2: Transfer Redesign
+    if stage in ("all", "transfer"):
+        print(f"\n[Stage 2A] SisFall Transfer Learning Ablation ({len(seeds)} seeds, readout='hn')...")
+        for s in seeds:
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_pt_hn_s{s}", seed=s,
+                           model_name="fallnet", readout="hn", source=pretrain_hn[s], recipe="full",
+                           save_model=(s < 3), device=device)
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_sc_hn_s{s}", seed=s,
                            model_name="fallnet", readout="hn", source=None, recipe="full",
+                           save_model=(s < 3), device=device)
+
+        print(f"\n[Stage 2B] BiGRU Readout Comparison ({len(six_seeds)} seeds, legacy readout='last')...")
+        for s in six_seeds:
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_pt_legacy_last_s{s}", seed=s,
+                           model_name="fallnet", readout="last", source=pretrain_last[s], recipe="full",
+                           save_model=(s == 0), device=device)
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_sc_legacy_last_s{s}", seed=s,
+                           model_name="fallnet", readout="last", source=None, recipe="full",
+                           save_model=(s == 0), device=device)
+
+        print("\n[Stage 2C] Stratified 5-Fold Subject-Independent Cross-Validation (38 Subjects)...")
+        folds = D.subject_kfold(k=5, seed=0)
+        for fi, fold_split in enumerate(folds):
+            R.finetune_run(store, sf_data, fold_split, run_id=f"cv5_pt_f{fi}", seed=fi,
+                           model_name="fallnet", readout="hn", source=pretrain_hn[fi], recipe="full",
+                           tags={"cv_fold": fi}, device=device)
+            R.finetune_run(store, sf_data, fold_split, run_id=f"cv5_sc_f{fi}", seed=fi,
+                           model_name="fallnet", readout="hn", source=None, recipe="full",
+                           tags={"cv_fold": fi}, device=device)
+
+        print(f"\n[Stage 2D] Fine-Tuning Recipe Sweep ({len(ab_seeds)} seeds x 5 recipes)...")
+        for rec in ("full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"):
+            for s in ab_seeds:
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"recipe_{rec}_s{s}", seed=s,
+                               model_name="fallnet", readout="hn", source=pretrain_hn[s], recipe=rec,
+                               device=device)
+
+        print(f"\n[Stage 2E] Low-Data Regime Transfer (10%, 25%, 50% of training subjects, {len(ab_seeds)} seeds)...")
+        for frac in (0.10, 0.25, 0.50):
+            tag = int(frac * 100)
+            for s in ab_seeds:
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"lowdata_{tag}pct_pt_s{s}", seed=s,
+                               model_name="fallnet", readout="hn", source=pretrain_hn[s], recipe="full",
+                               frac=frac, device=device)
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"lowdata_{tag}pct_sc_s{s}", seed=s,
+                               model_name="fallnet", readout="hn", source=None, recipe="full",
+                               frac=frac, device=device)
+
+    # ------------------------------------------------------------------ Stage 3: Baselines & Ablations
+    if stage in ("all", "baselines_ablations"):
+        print(f"\n[Stage 3A] Architectural Baselines ({len(six_seeds)} seeds: BaselineCNN, CNN-BiLSTM, RF, Threshold)...")
+        R.classical_run(store, sf_data, sisfall_split, run_id="classical_threshold_s0", seed=0, kind="threshold")
+        for s in six_seeds:
+            R.classical_run(store, sf_data, sisfall_split, run_id=f"classical_rf_s{s}", seed=s, kind="rf")
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_baseline_cnn_s{s}", seed=s,
+                           model_name="baseline_cnn", readout="hn", source=None, recipe="full",
+                           save_model=(s == 0), device=device)
+            R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_cnn_lstm_s{s}", seed=s,
+                           model_name="cnn_lstm", readout="hn", source=None, recipe="full",
                            device=device)
 
-    # 9. ONNX Export & Auditing for Pi 4 Deployment
-    print("\n[Step 8/8] Exporting ONNX Models for Raspberry Pi 4...")
-    pi_dir = os.path.join(out_dir, "to_put_on_pi")
-    os.makedirs(pi_dir, exist_ok=True)
+        print(f"\n[Stage 3B] Component Ablations ({len(ab_seeds)} seeds: w/o SE, w/o BiGRU, Standard-Conv)...")
+        for ab_name in ("fallnet_no_se", "fallnet_no_gru", "fallnet_std_conv"):
+            for s in ab_seeds:
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"ablation_{ab_name}_s{s}", seed=s,
+                               model_name=ab_name, readout="hn", source=None, recipe="full",
+                               device=device)
 
-    # Load best trained checkpoint from seed 0
-    best_ckpt = torch.load(store.ckpt_path("sisfall_pt_hn_s0"), map_location="cpu")
-    model_eval = M.build_model("fallnet", num_classes=1, readout="hn").eval()
-    model_eval.load_state_dict(best_ckpt["state"])
+        print(f"\n[Stage 3C] Model Size Scaling Study ({len(ab_seeds)} seeds: FallNet-XS ~5.2K, FallNet-S ~10.7K)...")
+        for scale in ("fallnet_XS", "fallnet_S"):
+            for s in ab_seeds:
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_scale_{scale}_s{s}", seed=s,
+                               model_name=scale, readout="hn", source=None, recipe="full",
+                               save_model=(s == 0), device=device)
 
-    # A. Export True Manual BiGRU FP32 & INT8 (PTQ with QOperator)
-    man_model = model_eval.to_manual_gru()
-    fp32_onnx = os.path.join(pi_dir, "fallnet_manual_fp32.onnx")
-    Q.export_onnx(man_model, fp32_onnx)
-    fp32_pre = Q.preprocess(fp32_onnx, os.path.join(pi_dir, "fallnet_manual_preprocessed.onnx"))
+    # ------------------------------------------------------------------ Stage 4: KFall & Cross-Dataset
+    if stage in ("all", "kfall"):
+        if os.path.exists(C.KFALL_ROOT):
+            print("\n[Stage 4] KFall In-Domain, Waist-to-Waist Transfer (KFall → SisFall) & Zero-Shot...")
+            kfall_cache = os.path.join(out_dir, "kfall_windows.npz")
+            kfall_data = D.load_kfall(root=C.KFALL_ROOT, cache=kfall_cache)
+            kf_split = D.kfall_subject_split(kfall_data, seed=0)
+            for s in ab_seeds:
+                R.finetune_run(store, kfall_data, kf_split, run_id=f"kfall_sc_hn_s{s}", seed=s,
+                               model_name="fallnet", readout="hn", source=None, recipe="full",
+                               save_model=True, device=device)
+                # Waist-to-waist control source transfer: KFall -> SisFall
+                R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_from_kfall_s{s}", seed=s,
+                               model_name="fallnet", readout="hn", source=f"kfall_sc_hn_s{s}",
+                               recipe="full", device=device)
+            if os.path.exists(store.ckpt_path("sisfall_pt_hn_s0")):
+                R.zero_shot_run(store, kfall_data, kf_split, "sisfall_pt_hn_s0",
+                                run_id="zs_sisfall_to_kfall_s0", seed=0)
+            if os.path.exists(store.ckpt_path("kfall_sc_hn_s0")):
+                R.zero_shot_run(store, sf_data, sisfall_split, "kfall_sc_hn_s0",
+                                run_id="zs_kfall_to_sisfall_s0", seed=0)
+        else:
+            print(f"\n[Stage 4] Skipping KFall (path {C.KFALL_ROOT} not attached).")
 
-    calib_X = Q.calibration_set(sf_data.select_subjects(C.VAL_SUBJECTS).X,
-                                sf_data.select_subjects(C.VAL_SUBJECTS).y, n=500)
+    # ------------------------------------------------------------------ Stage 5: Quantization, QAT & Robustness
+    if stage in ("all", "quant_qat_robustness"):
+        print("\n[Stage 5A] Exporting & Auditing ONNX Variants (True Manual-GRU vs Legacy GRU)...")
+        pi_dir = os.path.join(out_dir, "to_put_on_pi")
+        os.makedirs(pi_dir, exist_ok=True)
 
-    # Static PTQ (per-tensor QOperator - verified 86.5% INT8)
-    int8_onnx = os.path.join(pi_dir, "fallnet_manual_int8_qop.onnx")
-    Q.quantize_variant(fp32_pre, int8_onnx, "static_qop", calib_X=calib_X, per_channel=False)
+        base_ckpt_name = "sisfall_pt_hn_s0"
+        ck = torch.load(store.ckpt_path(base_ckpt_name), map_location="cpu", weights_only=False)
+        mean, std = ck["mean"], ck["std"]
+        model_eval = M.build_model("fallnet", num_classes=1, readout="hn").eval()
+        model_eval.load_state_dict(ck["state"])
 
-    # Dynamic Quantization
-    int8dr_onnx = os.path.join(pi_dir, "fallnet_manual_int8dr.onnx")
-    Q.quantize_variant(fp32_pre, int8dr_onnx, "dynamic")
+        va_sf = sf_data.select_subjects(C.VAL_SUBJECTS)
+        te_sf = sf_data.select_subjects(C.TEST_SUBJECTS)
+        Xva_norm = D.apply_norm(va_sf.X, mean, std)
+        Xte_norm = D.apply_norm(te_sf.X, mean, std)
+        calib_X = Q.calibration_set(Xva_norm, va_sf.y, n=500, seed=42)
 
-    # Save test dataset and normalization stats for Pi
-    te_sf = sf_data.select_subjects(C.TEST_SUBJECTS)
-    mean, std = D.fit_norm(sf_data.select_subjects(C.TRAIN_SUBJECTS).X)
-    X_test_norm = D.apply_norm(te_sf.X, mean, std)
-    np.save(os.path.join(pi_dir, "X_test_sisfall.npy"), X_test_norm)
-    np.save(os.path.join(pi_dir, "y_test_sisfall.npy"), te_sf.y)
-    with open(os.path.join(pi_dir, "file_ids.json"), "w") as f:
-        json.dump(te_sf.trial.tolist(), f)
-    np.savez(os.path.join(pi_dir, "norm_stats.npz"), mean=mean, std=std)
+        # 1. True Manual-GRU exports
+        man_model = model_eval.to_manual_gru()
+        fp32_raw = Q.export_onnx(man_model, os.path.join(pi_dir, "fallnet_manual_raw.onnx"))
+        fp32_pre = Q.preprocess(fp32_raw, os.path.join(pi_dir, "fallnet_manual_fp32.onnx"))
+        eq = Q.check_equivalence(man_model, fp32_pre, Xva_norm, n=500)
+        assert eq["ok_fp32"], f"FP32 ONNX equivalence check failed: {eq}"
 
-    # Audit exported models
-    print("\nAuditing Exported Models:")
-    for path, name in [(fp32_pre, "FP32 Preprocessed"), (int8_onnx, "True INT8 (QOp)"), (int8dr_onnx, "INT8-DR")]:
-        a = Q.audit_onnx(path)
-        print(f"  {name:<20}: {a['file_kb']:>6.1f} KB | {a['quantized_fraction']:>6.1%} INT8 weights")
+        int8_qop_pt = Q.quantize_variant(
+            fp32_pre, os.path.join(pi_dir, "fallnet_manual_int8_qop.onnx"),
+            "static_qop", calib_X=calib_X, per_channel=False)
+        int8_qop_pc = Q.quantize_variant(
+            fp32_pre, os.path.join(pi_dir, "fallnet_manual_int8_qop_pc.onnx"),
+            "static_qop", calib_X=calib_X, per_channel=True)
+        int8_qdq_pc = Q.quantize_variant(
+            fp32_pre, os.path.join(pi_dir, "fallnet_manual_int8_qdq_pc.onnx"),
+            "static_qdq", calib_X=calib_X, per_channel=True)
+        int8_dr = Q.quantize_variant(
+            fp32_pre, os.path.join(pi_dir, "fallnet_manual_int8dr.onnx"), "dynamic")
 
-    # Generate Tables
-    print("\n" + "=" * 80)
-    print(" SUMMARY TABLES")
-    print("=" * 80)
-    print(make_tables.build_table_transfer(store, readout="hn"))
-    print("\n" + make_tables.build_table_consecutive(store, "sisfall_pt_hn_s0"))
+        # 2. Legacy Native-GRU exports (for side-by-side audit & benchmark comparison)
+        leg_raw = Q.export_native_gru_onnx(model_eval, os.path.join(pi_dir, "fallnet_legacy_raw.onnx"))
+        leg_pre = Q.preprocess(leg_raw, os.path.join(pi_dir, "fallnet_preprocessed.onnx"))
+        leg_int8 = Q.quantize_variant(
+            leg_pre, os.path.join(pi_dir, "fallnet_int8.onnx"),
+            "static_qop", calib_X=calib_X, per_channel=False)
+        leg_dr = Q.quantize_variant(
+            leg_pre, os.path.join(pi_dir, "fallnet_int8dr.onnx"), "dynamic")
 
-    print(f"\nAll pipeline runs finished! Artifacts saved in: {out_dir}")
-    print(f"Pi 4 benchmarking files ready in: {pi_dir}")
+        # Evaluate all ONNX models into store
+        onnx_specs = [
+            (fp32_pre, "onnx_manual_fp32", "True FP32 (ManualBiGRU)"),
+            (int8_qop_pt, "onnx_manual_int8_qop", "True INT8 Static (QOp Per-Tensor)"),
+            (int8_qop_pc, "onnx_manual_int8_qop_pc", "True INT8 Static (QOp Per-Channel)"),
+            (int8_qdq_pc, "onnx_manual_int8_qdq_pc", "True INT8 Static (QDQ Per-Channel)"),
+            (int8_dr, "onnx_manual_int8dr", "True INT8-DR (Dynamic)"),
+            (leg_pre, "onnx_legacy_fp32", "Legacy FP32 (Native GRU Op)"),
+            (leg_int8, "onnx_legacy_int8", "Legacy INT8 Static (v1, FP32 GRU)"),
+            (leg_dr, "onnx_legacy_int8dr", "Legacy INT8-DR (v1, FP32 GRU)"),
+        ]
+        host_preds = {}
+        for path, rid, vname in onnx_specs:
+            R.onnx_eval_run(store, path, sf_data, sisfall_split, mean, std, run_id=rid, variant_name=vname, seed=0)
+            aud = Q.audit_onnx(path)
+            logits = Q.run_logits(path, Xte_norm[:200], bs=1 if aud["has_native_gru_op"] else 200).ravel()
+            host_preds[os.path.basename(path)] = logits
+
+        print(f"\n[Stage 5B] Running Hybrid QAT (`cnn_only`) and Full Manual-GRU QAT (`full_manual`)...")
+        for s in ab_seeds:
+            base_s = f"sisfall_pt_hn_s{s}"
+            if os.path.exists(store.ckpt_path(base_s)):
+                R.qat_run(store, sf_data, sisfall_split, base_s, run_id=f"qat_cnn_only_s{s}",
+                          seed=s, scope="cnn_only", save_onnx_dir=pi_dir, device=device)
+                R.qat_run(store, sf_data, sisfall_split, base_s, run_id=f"qat_full_manual_s{s}",
+                          seed=s, scope="full_manual", save_onnx_dir=pi_dir, device=device)
+
+        print("\n[Stage 5C] Per-Block Quantization Sensitivity Sweep...")
+        sens = Q.layer_sensitivity_sweep(
+            fp32_pre, calib_X, Xte_norm, te_sf.y, os.path.join(out_dir, "sens_onnx"))
+        with open(os.path.join(out_dir, "layer_sensitivity.json"), "w") as f:
+            json.dump(sens, f, indent=2)
+
+        print("\n[Stage 5D] Sensor Noise & 3D Axis Rotation Robustness Sweep...")
+        R.robustness_sweep(
+            store, base_ckpt_name, sf_data, sisfall_split, os.path.join(out_dir, "robustness.json"))
+
+        # Save test data + host reference logits for Pi-vs-Host verification
+        np.save(os.path.join(pi_dir, "X_test_sisfall.npy"), Xte_norm)
+        np.save(os.path.join(pi_dir, "y_test_sisfall.npy"), te_sf.y)
+        np.savez(os.path.join(pi_dir, "norm_stats.npz"), mean=mean, std=std)
+        np.savez(os.path.join(pi_dir, "host_reference_logits.npz"), **host_preds)
+        shutil.copy2(os.path.join(os.path.dirname(__file__), "pi_benchmark.py"),
+                     os.path.join(pi_dir, "pi_benchmark.py"))
+
+    # ------------------------------------------------------------------ Stage 6: Tables & Plots
+    if stage in ("all", "tables"):
+        print("\n[Stage 6] Generating Manuscript Tables & Figures...")
+        md_out = os.path.join(out_dir, "generated_tables.md")
+        md = make_tables.build_all_markdown(store)
+        with open(md_out, "w", encoding="utf-8") as f:
+            f.write(md)
+        make_tables.generate_figures(store, os.path.join(out_dir, "figures"))
+        print(md)
+        print(f"\nSaved complete markdown tables to: {md_out}")
+
+    print(f"\nPipeline stage '{stage}' completed in {(time.time() - t_start)/60:.1f} minutes.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="FallNet Master Kaggle Pipeline")
+    parser.add_argument("--stage", default="all",
+                        choices=["all", "pretrain", "transfer", "baselines_ablations",
+                                 "kfall", "quant_qat_robustness", "tables"])
+    parser.add_argument("--seeds", type=int, default=10, help="Number of primary transfer seeds")
+    parser.add_argument("--ablation_seeds", type=int, default=3, help="Number of ablation seeds")
+    args = parser.parse_args()
+    run_pipeline(stage=args.stage, n_seeds=args.seeds, n_ablation_seeds=args.ablation_seeds)
+
 
 if __name__ == "__main__":
     main()

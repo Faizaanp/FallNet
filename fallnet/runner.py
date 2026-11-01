@@ -17,6 +17,7 @@ from . import config as C
 from . import data as D
 from . import evaluate as E
 from . import models as M
+from . import quant as Q
 from . import train as T
 
 
@@ -39,7 +40,15 @@ class Store:
     def rows(self):
         if not os.path.exists(self.summary):
             return []
-        return [json.loads(l) for l in open(self.summary) if l.strip()]
+        # Deduplicate by (kind, run_id/name) keeping the latest entry
+        seen = {}
+        for idx, l in enumerate(open(self.summary)):
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            key = (r.get("kind"), r.get("run_id") or r.get("name") or str(idx))
+            seen[key] = r
+        return list(seen.values())
 
 
 # ------------------------------------------------------------------ source pre-training
@@ -79,7 +88,8 @@ def pretrain_source(store: Store, uni: dict, seed: int, readout="hn", model_name
         weight_decay=cfg["weight_decay"], seed=seed, device=device, verbose=verbose, log_every=20)
     test_acc = float((T.predict_logits(model, Xte).argmax(1) == uni["y_test"]).mean())
     torch.save(dict(state=state, mean=mean, std=std, readout=readout, model=model_name,
-                    best_epoch=best_ep, val_acc=best, test_acc=test_acc, hist=hist), store.ckpt_path(name))
+                    num_classes=17, best_epoch=best_ep, val_acc=best, test_acc=test_acc, hist=hist),
+               store.ckpt_path(name))
     store.append(dict(kind="pretrain", name=name, seed=seed, readout=readout, model=model_name, norm=norm,
                       val_acc=best, test_acc=test_acc, best_epoch=best_ep, epochs_run=hist["epochs_run"],
                       seconds=hist["seconds"], params=M.count_params(model)))
@@ -101,8 +111,23 @@ def summarise_probs(p_val, p_test, val: D.Windows, test: D.Windows):
             tt = E.trial_table(test.trial, test.subject, test.activity, test.widx, test.y, pred, n)
             res[f"trial_{tag}_n{n}"] = E.trial_metrics(tt)
             res[f"trial_{tag}_n{n}"]["fa_per_hour"] = E.false_alarms_per_hour(tt, test.trial_seconds)
+            if tag == "t05" and n == 2:
+                res["cohort_t05_n2"] = E.per_cohort_metrics(tt)
     res["auroc"], res["auprc"] = res["win_t05"]["auroc"], res["win_t05"]["auprc"]
     return res
+
+
+def _save_run_npz(store: Store, run_id: str, p_val, p_te, va: D.Windows, te: D.Windows):
+    np.savez_compressed(
+        store.run_path(run_id),
+        p_val=np.asarray(p_val, dtype=np.float32),
+        p_test=np.asarray(p_te, dtype=np.float32),
+        y_val=va.y, y_test=te.y,
+        trial=te.trial, subject=te.subject, activity=te.activity, widx=te.widx,
+        ts_keys=np.array(list(te.trial_seconds)),
+        ts_vals=np.array(list(te.trial_seconds.values()), dtype=np.float64),
+        val_trial=va.trial, val_subject=va.subject, val_activity=va.activity, val_widx=va.widx,
+    )
 
 
 def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed: int, model_name="fallnet",
@@ -122,7 +147,8 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
 
     if source:
         ck = torch.load(store.ckpt_path(source), weights_only=False)
-        model = M.build_model(model_name, num_classes=17, readout=ck["readout"])
+        src_classes = ck.get("num_classes", 17 if ck["state"]["classifier.3.weight"].shape[0] == 17 else 1)
+        model = M.build_model(model_name, num_classes=src_classes, readout=ck.get("readout", readout))
         model.load_state_dict(ck["state"])
         model.replace_head(1)
     else:
@@ -140,15 +166,182 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
                source=source, recipe=recipe, frac=frac, params=n_params, best_epoch=best_ep,
                val_auprc=best, epochs_run=hist["epochs_run"], seconds=hist["seconds"],
                n_train_subjects=len(set(tr.subject)), n_train_windows=len(tr), tags=tags or {}, **res)
-    np.savez_compressed(store.run_path(run_id), p_val=p_val, p_test=p_te, y_val=va.y, y_test=te.y,
-                        trial=te.trial, subject=te.subject, activity=te.activity, widx=te.widx,
-                        ts_keys=np.array(list(te.trial_seconds)), ts_vals=np.array(list(te.trial_seconds.values())),
-                        val_trial=va.trial, val_subject=va.subject, val_activity=va.activity, val_widx=va.widx)
+    _save_run_npz(store, run_id, p_val, p_te, va, te)
     if save_model:
-        torch.save(dict(state=state, mean=mean, std=std, readout=readout, model=model_name, source=source),
+        torch.save(dict(state=state, mean=mean, std=std, readout=readout, model=model_name,
+                        num_classes=1, source=source),
                    store.ckpt_path(run_id))
     store.append(row)
     return row
+
+
+def qat_run(store: Store, sf: D.Windows, split: dict, base_ckpt_name: str, *, run_id: str,
+            seed: int, scope: str = "cnn_only", epochs: int = 30, lr: float = 1e-4,
+            save_onnx_dir: str | None = None, device=None, verbose=False):
+    """Quantization-Aware Training starting from ``base_ckpt_name``.
+
+    scope='cnn_only'    -> Hybrid QAT (CNN+SE+head fake-quantized; native BiGRU stays FP32).
+    scope='full_manual' -> Full QAT (ManualBiGRU + CNN + SE + head all fake-quantized).
+    """
+    if store.done(run_id):
+        return None
+    T.set_seed(seed)
+    tr = sf.select_subjects(split["train"])
+    va = sf.select_subjects(split["val"])
+    te = sf.select_subjects(split["test"])
+    ck = torch.load(store.ckpt_path(base_ckpt_name), map_location="cpu", weights_only=False)
+    mean, std = ck["mean"], ck["std"]
+    Xtr, Xva, Xte = D.apply_norm(tr.X, mean, std), D.apply_norm(va.X, mean, std), D.apply_norm(te.X, mean, std)
+
+    base_model = M.build_model(ck.get("model", "fallnet"), num_classes=1, readout=ck.get("readout", "hn"))
+    base_model.load_state_dict(ck["state"])
+    qat_model = M.prepare_qat_model(base_model, scope=scope)
+    n_params = M.assert_budget(qat_model, run_id)
+
+    hist, state, best_ep, best = T.train_model(
+        qat_model, Xtr, tr.y, Xva, va.y, task="binary", epochs=epochs, lr=lr,
+        patience=15, batch_size=64, weight_decay=1e-4, recipe="full", seed=seed,
+        device=device, verbose=verbose)
+    qat_model.load_state_dict(state)
+    clean_model = M.strip_qat_model(qat_model).cpu().eval()
+
+    # Export to ONNX and apply static INT8 PTQ to get the deployed QAT-INT8 graph
+    export_dir = save_onnx_dir or os.path.join(store.out, "onnx_qat")
+    os.makedirs(export_dir, exist_ok=True)
+    calib_X = Q.calibration_set(Xva, va.y, n=500, seed=42)
+    fp32_p = os.path.join(export_dir, f"{run_id}_fp32.onnx")
+    pre_p = os.path.join(export_dir, f"{run_id}_pre.onnx")
+    int8_p = os.path.join(export_dir, f"{run_id}_int8.onnx")
+
+    if scope == "cnn_only":
+        # Hybrid QAT: native GRU stays FP32 in the exported graph (honest representation)
+        Q.export_native_gru_onnx(clean_model, fp32_p)
+    else:
+        # Full manual-GRU QAT: entire graph (including GRU projections) is quantized to INT8
+        Q.export_onnx(clean_model.to_manual_gru(), fp32_p)
+    Q.preprocess(fp32_p, pre_p)
+    Q.quantize_variant(pre_p, int8_p, "static_qop", calib_X=calib_X, per_channel=False)
+    aud = Q.audit_onnx(int8_p)
+
+    p_val = T.sigmoid(Q.run_logits(int8_p, Xva, bs=1 if scope == "cnn_only" else 512)).ravel()
+    p_te = T.sigmoid(Q.run_logits(int8_p, Xte, bs=1 if scope == "cnn_only" else 512)).ravel()
+    res = summarise_probs(p_val, p_te, va, te)
+    row = dict(kind="qat", run_id=run_id, seed=seed, qat_scope=scope, base_ckpt=base_ckpt_name,
+               params=n_params, best_epoch=best_ep, val_auprc=best, epochs_run=hist["epochs_run"],
+               seconds=hist["seconds"], onnx_path=int8_p, file_kb=aud["file_kb"],
+               int8_weight_share=aud["quantized_fraction"], audit=aud, **res)
+    _save_run_npz(store, run_id, p_val, p_te, va, te)
+    torch.save(dict(state=clean_model.state_dict(), mean=mean, std=std, qat_scope=scope,
+                    readout=ck.get("readout", "hn"), model=ck.get("model", "fallnet")),
+               store.ckpt_path(run_id))
+    store.append(row)
+    return row
+
+
+def classical_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed: int = 0,
+                  kind: str = "threshold"):
+    """Evaluate classical baseline ('threshold' peak-|a| detector or 'rf' 36-feature Random Forest)."""
+    if store.done(run_id):
+        return None
+    t0 = time.time()
+    tr = sf.select_subjects(split["train"])
+    va = sf.select_subjects(split["val"])
+    te = sf.select_subjects(split["test"])
+    if kind == "threshold":
+        p_val = E.threshold_detector_probs(tr.X, tr.y, va.X)
+        p_te = E.threshold_detector_probs(tr.X, tr.y, te.X)
+    elif kind == "rf":
+        mean, std = D.fit_norm(tr.X)
+        p_val, p_te = E.classical_rf_probs(
+            D.apply_norm(tr.X, mean, std), tr.y,
+            D.apply_norm(va.X, mean, std), D.apply_norm(te.X, mean, std), seed=seed)
+    else:
+        raise ValueError(kind)
+    res = summarise_probs(p_val, p_te, va, te)
+    row = dict(kind="classical", run_id=run_id, seed=seed, model=f"classical_{kind}",
+               readout="n/a", source=None, recipe="n/a", frac=1.0, params=0,
+               seconds=time.time() - t0, **res)
+    _save_run_npz(store, run_id, p_val, p_te, va, te)
+    store.append(row)
+    return row
+
+
+def zero_shot_run(store: Store, target_sf: D.Windows, target_split: dict, source_ckpt_name: str, *,
+                  run_id: str, seed: int = 0):
+    """Evaluate a binary model trained on one dataset directly on another dataset (zero-shot)."""
+    if store.done(run_id):
+        return None
+    ck = torch.load(store.ckpt_path(source_ckpt_name), map_location="cpu", weights_only=False)
+    mean, std = ck["mean"], ck["std"]
+    va = target_sf.select_subjects(target_split["val"])
+    te = target_sf.select_subjects(target_split["test"])
+    Xva, Xte = D.apply_norm(va.X, mean, std), D.apply_norm(te.X, mean, std)
+    model = M.build_model(ck.get("model", "fallnet"), num_classes=1, readout=ck.get("readout", "hn")).eval()
+    model.load_state_dict(ck["state"])
+    p_val = T.sigmoid(T.predict_logits(model, Xva, torch.device("cpu"))).ravel()
+    p_te = T.sigmoid(T.predict_logits(model, Xte, torch.device("cpu"))).ravel()
+    res = summarise_probs(p_val, p_te, va, te)
+    row = dict(kind="zero_shot", run_id=run_id, seed=seed, source=source_ckpt_name,
+               model=ck.get("model", "fallnet"), readout=ck.get("readout", "hn"), **res)
+    _save_run_npz(store, run_id, p_val, p_te, va, te)
+    store.append(row)
+    return row
+
+
+def onnx_eval_run(store: Store, onnx_path: str, sf: D.Windows, split: dict,
+                  mean: np.ndarray, std: np.ndarray, *, run_id: str, variant_name: str,
+                  seed: int = 0, bs: int = 512):
+    """Evaluate an exported ONNX variant and persist its val/test predictions in ``store``."""
+    if store.done(run_id):
+        return None
+    va = sf.select_subjects(split["val"])
+    te = sf.select_subjects(split["test"])
+    Xva, Xte = D.apply_norm(va.X, mean, std), D.apply_norm(te.X, mean, std)
+    aud = Q.audit_onnx(onnx_path)
+    step_bs = 1 if aud["has_native_gru_op"] else bs
+    p_val = T.sigmoid(Q.run_logits(onnx_path, Xva, bs=step_bs)).ravel()
+    p_te = T.sigmoid(Q.run_logits(onnx_path, Xte, bs=step_bs)).ravel()
+    res = summarise_probs(p_val, p_te, va, te)
+    w_int = aud["weight_bytes_by_dtype"].get("int8", 0) + aud["weight_bytes_by_dtype"].get("uint8", 0)
+    w_fp = aud["weight_bytes_by_dtype"].get("fp32", 0)
+    row = dict(kind="onnx", run_id=run_id, variant=variant_name, seed=seed, onnx_path=onnx_path,
+               file_kb=aud["file_kb"], weight_kb=(w_int + w_fp) / 1024.0,
+               int8_weight_share=aud["quantized_fraction"], has_native_gru=aud["has_native_gru_op"],
+               audit=aud, **res)
+    _save_run_npz(store, run_id, p_val, p_te, va, te)
+    store.append(row)
+    return row
+
+
+def robustness_sweep(store: Store, ckpt_name: str, sf: D.Windows, split: dict,
+                     out_json_path: str, noises=(0.0, 0.02, 0.05, 0.10, 0.20),
+                     rotations=(0.0, 5.0, 10.0, 15.0, 30.0, 45.0)) -> dict:
+    """Evaluate sensor noise (g) and 3D sensor-placement rotation (deg) perturbations on test set."""
+    if os.path.exists(out_json_path):
+        return json.load(open(out_json_path))
+    ck = torch.load(store.ckpt_path(ckpt_name), map_location="cpu", weights_only=False)
+    mean, std = ck["mean"], ck["std"]
+    model = M.build_model(ck.get("model", "fallnet"), num_classes=1, readout=ck.get("readout", "hn")).eval()
+    model.load_state_dict(ck["state"])
+    te = sf.select_subjects(split["test"])
+    out = {"noise_sweep": {}, "rotation_sweep": {}}
+    for sigma in noises:
+        Xp = E.perturb_windows(te.X, mean, std, noise_sigma_g=sigma, rot_deg=0.0, seed=0)
+        probs = T.sigmoid(T.predict_logits(model, Xp, torch.device("cpu"))).ravel()
+        wm = E.window_metrics(te.y, probs, 0.5)
+        tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (probs >= 0.5).astype(int), n=2)
+        tm = E.trial_metrics(tt)
+        out["noise_sweep"][f"{sigma:.2f}g"] = dict(window=wm, trial_n2=tm)
+    for deg in rotations:
+        Xp = E.perturb_windows(te.X, mean, std, noise_sigma_g=0.0, rot_deg=deg, seed=0)
+        probs = T.sigmoid(T.predict_logits(model, Xp, torch.device("cpu"))).ravel()
+        wm = E.window_metrics(te.y, probs, 0.5)
+        tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (probs >= 0.5).astype(int), n=2)
+        tm = E.trial_metrics(tt)
+        out["rotation_sweep"][f"{int(deg)}deg"] = dict(window=wm, trial_n2=tm)
+    with open(out_json_path, "w") as f:
+        json.dump(out, f, indent=2)
+    return out
 
 
 def load_run(store: Store, run_id: str):
@@ -160,4 +353,3 @@ def load_run(store: Store, run_id: str):
 
 def timer(fn):
     t = time.time(); out = fn(); print(f"  [{time.time()-t:.0f}s]"); return out
-

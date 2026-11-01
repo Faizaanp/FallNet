@@ -11,11 +11,37 @@ def test_param_counts_match_manuscript_and_fix_swap():
     assert M.count_params(M.FallNet(num_classes=17)) == 19_935
 
 
-@pytest.mark.parametrize("name", ["fallnet", "fallnet_S", "fallnet_XS", "baseline_cnn"])
+@pytest.mark.parametrize("name", list(M.ALL_MODEL_NAMES))
 def test_budget_and_shapes(name):
     m = M.build_model(name)
     M.assert_budget(m, name)
     assert m(torch.randn(3, 80, 4)).shape == (3, 1)
+
+
+def test_unscaled_std_conv_exceeds_budget():
+    m = M.build_model("fallnet_std_conv_unscaled")
+    assert M.count_params(m) > M.PARAM_BUDGET
+
+
+@pytest.mark.parametrize("scope", ["cnn_only", "full_manual"])
+def test_qat_wrap_and_strip(scope):
+    torch.manual_seed(0)
+    base = M.FallNet(1)
+    q = M.prepare_qat_model(base, scope=scope)
+    assert M.count_params(q) == M.count_params(base)
+    x = torch.randn(4, 80, 4)
+    out = q(x)
+    out.sum().backward()
+    stripped = M.strip_qat_model(q).eval()
+    assert M.count_params(stripped) == M.count_params(base)
+
+
+def test_hardware_profile():
+    hp = M.hardware_profile(M.FallNet(1))
+    assert hp["params"] == 19_631
+    assert hp["peak_activation_kb_int8"] < hp["peak_activation_kb_fp32"]
+    assert hp["bytes_moved_kb_int8"] < hp["bytes_moved_kb_fp32"]
+    assert hp["mcu_projections"]["STM32F407 (Cortex-M4)"]["clock_mhz"] == 168
 
 
 def test_scaled_variants_are_smaller():
@@ -59,4 +85,27 @@ def test_macs_gru_is_about_half():
     print(macs)
     assert 0.40 < macs["gru"] / macs["total"] < 0.60
     assert macs["gru"] == 194_400
+
+
+def test_onnx_export_and_quantize_variants(tmp_path):
+    import numpy as np
+    from fallnet import quant as Q
+    torch.manual_seed(0)
+    m = M.FallNet(1, readout="hn", gru_impl="manual").eval()
+    X = np.random.randn(8, 80, 4).astype(np.float32)
+    raw = str(tmp_path / "raw.onnx")
+    fp32 = str(tmp_path / "fp32.onnx")
+    Q.export_onnx(m, raw)
+    Q.preprocess(raw, fp32)
+    eq = Q.check_equivalence(m, fp32, X, n=8)
+    assert eq["ok_fp32"]
+    for kind in ("dynamic", "static_qdq", "static_qop"):
+        qp = str(tmp_path / f"{kind}.onnx")
+        Q.quantize_variant(fp32, qp, kind, calib_X=X)
+        aud = Q.audit_onnx(qp)
+        assert not aud["has_native_gru_op"]
+        assert aud["quantized_fraction"] > 0.70
+        out = Q.run_logits(qp, X)
+        assert out.shape == (8, 1)
+
 

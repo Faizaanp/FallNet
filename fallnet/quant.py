@@ -204,3 +204,67 @@ def group_nodes(onnx_path):
                 break
     return out
 
+
+class _NativeGRUExportWrapper(torch.nn.Module):
+    """Export wrapper with a static batch=1 h0 buffer for native nn.GRU (legacy / hybrid QAT)."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        gh = model.widths[3]
+        self.register_buffer("h0", torch.zeros(2, 1, gh))
+
+    def forward(self, x):
+        m = self.model
+        f = m.features(x)
+        out, h_n = m.gru(f, self.h0)
+        if m.readout == "hn":
+            rep = torch.cat([h_n[0], h_n[1]], dim=1)
+        elif m.readout == "last":
+            rep = out[:, -1, :]
+        else:
+            rep = out.mean(dim=1)
+        return m.classifier(rep)
+
+
+def export_native_gru_onnx(model, path, seq_len=80, channels=4, opset=13):
+    """Export a FallNet keeping the native ONNX GRU op (batch=1) for hybrid-QAT / legacy audit."""
+    wrapper = _NativeGRUExportWrapper(model.cpu().eval()).eval()
+    dummy = torch.randn(1, seq_len, channels)
+    torch.onnx.export(wrapper, dummy, path, input_names=["input"], output_names=["output"],
+                      opset_version=opset, do_constant_folding=True, dynamo=False)
+    return path
+
+
+def layer_sensitivity_sweep(fp32_preprocessed_path: str, calib_X: np.ndarray,
+                            X_test: np.ndarray, y_test: np.ndarray, out_dir: str) -> dict:
+    """Quantize one architectural block at a time (all others FP32) to measure per-block F1 cost."""
+    from . import evaluate as E
+    from .train import sigmoid
+
+    os.makedirs(out_dir, exist_ok=True)
+    base_probs = sigmoid(run_logits(fp32_preprocessed_path, X_test)).ravel()
+    base_m = E.window_metrics(y_test, base_probs, 0.5)
+    groups = group_nodes(fp32_preprocessed_path)
+    results = {"fp32_baseline": base_m, "blocks": {}}
+    for g_name, nodes in groups.items():
+        if not nodes:
+            continue
+        out_p = os.path.join(out_dir, f"sens_only_{g_name}.onnx")
+        quantize_variant(fp32_preprocessed_path, out_p, "static_qop", calib_X=calib_X,
+                         per_channel=False, nodes_to_quantize=nodes)
+        aud = audit_onnx(out_p)
+        probs = sigmoid(run_logits(out_p, X_test)).ravel()
+        m = E.window_metrics(y_test, probs, 0.5)
+        results["blocks"][g_name] = dict(
+            n_nodes=len(nodes),
+            int8_weight_share=aud["quantized_fraction"],
+            f1=m["f1"],
+            delta_f1=m["f1"] - base_m["f1"],
+            auprc=m["auprc"],
+            delta_auprc=m["auprc"] - base_m["auprc"],
+            sensitivity=m["sensitivity"],
+            specificity=m["specificity"],
+        )
+    return results
+

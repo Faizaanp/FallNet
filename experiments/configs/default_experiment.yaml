@@ -1,0 +1,71 @@
+# Canonical experiment configuration for the FallNet paper overhaul
+paper:
+  title: "Pre-training and Quantization of a Sub-20K-Parameter Fall Detector on Raspberry Pi 4"
+  param_budget: 19935
+  binary_fallnet_params: 19631
+  multiclass_fallnet_params: 19935
+
+signal_processing:
+  target_hz: 20
+  sisfall_raw_hz: 200
+  kfall_raw_hz: 100
+  unimib_raw_hz: 50
+  window_size_samples: 80     # 4.0 seconds @ 20 Hz
+  stride_samples: 40          # 2.0 seconds (50% overlap)
+  fourth_channel: "euclidean_magnitude_sqrt_x2_y2_z2"
+  sisfall_peak_radius_windows: 2
+  normalization: "zscore_train_only"
+
+training:
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+  checkpoint_selection_rule: "val_auprc"
+  operating_point_rules: ["fixed_0.5", "val_f1_opt", "val_sens95"]
+  primary_endpoint: "trial_f1_n2"
+  equivalence_margin_f1: 0.02
+  consecutive_window_sweep: [1, 2, 3]
+
+  pretrain_unimib:
+    epochs: 100
+    lr: 0.001
+    patience: 25
+    batch_size: 64
+    optimizer: "AdamW"
+    weight_decay: 0.0001
+    scheduler: "CosineAnnealingLR"
+    loss: "CrossEntropyLoss (17 classes)"
+
+  finetune_sisfall:
+    epochs: 80
+    lr: 0.0005
+    patience: 25
+    batch_size: 64
+    optimizer: "AdamW"
+    weight_decay: 0.0001
+    scheduler: "CosineAnnealingLR"
+    loss: "FocalLoss (alpha=0.25, gamma=2.0)"
+    augmentation:
+      gaussian_jitter_std: 0.02
+      amplitude_scale_range: [0.9, 1.1]
+    recipes: ["full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"]
+    low_data_fractions: [0.10, 0.25, 0.50, 1.00]
+
+  qat:
+    epochs: 30
+    lr: 0.0001
+    patience: 15
+    scopes: ["cnn_only", "full_manual"]
+
+quantization:
+  calibration_samples: 500
+  calibration_sampling: "stratified_balanced_val"
+  variants:
+    - "manual_fp32"
+    - "manual_int8_static_qop_per_tensor"
+    - "manual_int8_static_qop_per_channel"
+    - "manual_int8_static_qdq_per_channel"
+    - "manual_int8_dynamic"
+    - "qat_hybrid_cnn_only_int8"
+    - "qat_full_manual_int8"
+    - "legacy_int8_static_v1"
+    - "legacy_int8_dynamic_v1"
+

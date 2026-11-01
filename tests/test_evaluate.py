@@ -55,3 +55,24 @@ def test_threshold_rules():
     t = E.pick_threshold(y, p, "f1")
     assert 0.3 <= t <= 0.6
 
+
+def test_classical_baselines_and_perturbations():
+    rng = np.random.RandomState(42)
+    xyz = rng.randn(40, 80, 3).astype(np.float32)
+    y = np.array(([0, 1] * 20))
+    xyz[y == 1] *= 3.0
+    mag = np.sqrt((xyz ** 2).sum(-1, keepdims=True))
+    X = np.concatenate([xyz, mag], axis=-1)
+    p_thr = E.threshold_detector_probs(X[:30], y[:30], X[30:])
+    assert p_thr.shape == (10,) and ((p_thr >= 0) & (p_thr <= 1)).all()
+    p_va, p_te = E.classical_rf_probs(X[:20], y[:20], X[20:30], X[30:], seed=0)
+    assert p_va.shape == (10,) and p_te.shape == (10,)
+
+    # 3D rotation preserves Euclidean magnitude |a|
+    mean = np.zeros((1, 1, 4), dtype=np.float32)
+    std = np.ones((1, 1, 4), dtype=np.float32)
+    X_rot = E.perturb_windows(X[:5], mean, std, noise_sigma_g=0.0, rot_deg=30.0, seed=1)
+    assert np.allclose(X[:5, :, 3], X_rot[:, :, 3], atol=1e-4)
+    assert not np.allclose(X[:5, :, :3], X_rot[:, :, :3], atol=1e-2)
+
+

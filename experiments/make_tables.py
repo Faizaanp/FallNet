@@ -1,17 +1,14 @@
-"""Table generation script: produces manuscript tables and LaTeX/Markdown from run artifacts.
+"""Generate every manuscript and supplementary table (plus figures) from saved run artefacts.
 
-Reads:
-  - <out>/summary.jsonl (from fallnet.runner)
-  - <out>/runs/*.npz (saved per-window probabilities)
-  - pi benchmark results (json)
+Single source of truth (Reviewer 3 A2):
+  - <out>/summary.jsonl
+  - <out>/runs/<run_id>.npz
+  - <out>/layer_sensitivity.json
+  - <out>/robustness.json
+  - <out>/pi_benchmark_results.json (copied back from Raspberry Pi 4)
 
-Outputs:
-  - Table II (Transfer Learning Ablation: window vs trial, Wilcoxon p-values, TOST equivalence)
-  - Table III (Quantization Benchmark: FP32, legacy INT8, true manual INT8, INT8-DR, QAT)
-  - Table IV (Raspberry Pi 4 Deployment Benchmark: 1500MHz vs 1800MHz, 1 vs 4 threads)
-  - Table V (Ablations & Baselines: FallNet vs BaselineCNN vs Scaled XS/S)
-  - Table VI (Consecutive-Window Aggregation Sweep: n=1, 2, 3)
-  - Table VII (Cross-Dataset Evaluation: SisFall vs KFall)
+Run:
+  python -m experiments.make_tables --out_dir <path> [--write_md docs/manuscript_v2/generated_tables.md]
 """
 from __future__ import annotations
 
@@ -24,92 +21,462 @@ import pandas as pd
 
 from fallnet import config as C
 from fallnet import evaluate as E
+from fallnet import models as M
 from fallnet import runner as R
 
 
-def format_ms(mean, std, digits=3):
-    return f"{mean:.{digits}f} ± {std:.{digits}f}"
+def _fmt_ms(vals, digits=4, pct=False):
+    v = np.asarray(vals, dtype=float)
+    if len(v) == 0:
+        return "—"
+    scale = 100.0 if pct else 1.0
+    suf = "%" if pct else ""
+    if len(v) == 1:
+        return f"{v[0] * scale:.{digits}f}{suf}"
+    return f"{v.mean() * scale:.{digits}f} ± {v.std(ddof=1) * scale:.{digits}f}{suf}"
 
 
-def build_table_transfer(store: R.Store, readout="hn"):
-    """Table II: Pre-train vs Scratch across random seeds on SisFall."""
+# ------------------------------------------------------------------ Table II: Transfer Learning
+def build_table_transfer(store: R.Store, readout="hn", prefix_filter="sisfall"):
     rows = store.rows()
-    pt_runs = [r for r in rows if r.get("kind") == "finetune" and r.get("source") and r.get("readout") == readout and r.get("frac", 1.0) == 1.0]
-    sc_runs = [r for r in rows if r.get("kind") == "finetune" and not r.get("source") and r.get("readout") == readout and r.get("frac", 1.0) == 1.0]
+    pt_runs = [r for r in rows if r.get("kind") == "finetune"
+               and r.get("run_id", "").startswith(f"{prefix_filter}_pt_{readout}_s")
+               and r.get("recipe", "full") == "full" and r.get("frac", 1.0) == 1.0]
+    sc_runs = [r for r in rows if r.get("kind") == "finetune"
+               and r.get("run_id", "").startswith(f"{prefix_filter}_sc_{readout}_s")
+               and r.get("recipe", "full") == "full" and r.get("frac", 1.0) == 1.0]
 
     seeds = sorted(set(r["seed"] for r in pt_runs) & set(r["seed"] for r in sc_runs))
     if not seeds:
-        return "No paired pre-train and scratch runs found."
+        return f"*(No paired `{prefix_filter}` runs for readout=`{readout}` found yet.)*"
 
     pt_by_s = {r["seed"]: r for r in pt_runs}
     sc_by_s = {r["seed"]: r for r in sc_runs}
 
+    out = [f"### Table II — Transfer Learning Ablation (SisFall Test, n = {len(seeds)} seeds, readout = `{readout}`)"]
+
+    # Threshold-free metrics first (Reviewer 3 B2)
+    auroc_sc = [sc_by_s[s]["auroc"] for s in seeds]
+    auroc_pt = [pt_by_s[s]["auroc"] for s in seeds]
+    auprc_sc = [sc_by_s[s]["auprc"] for s in seeds]
+    auprc_pt = [pt_by_s[s]["auprc"] for s in seeds]
+    ece_sc = [sc_by_s[s]["ece"] for s in seeds]
+    ece_pt = [pt_by_s[s]["ece"] for s in seeds]
+    out.append("\n#### A. Threshold-Free & Calibration Metrics (Window-Level)")
+    out.append("| Condition | AUROC | AUPRC | ECE |")
+    out.append("|---|---:|---:|---:|")
+    out.append(f"| Scratch (No pre-train) | {_fmt_ms(auroc_sc)} | {_fmt_ms(auprc_sc)} | {_fmt_ms(ece_sc)} |")
+    out.append(f"| Pre-trained (UniMiB) | {_fmt_ms(auroc_pt)} | {_fmt_ms(auprc_pt)} | {_fmt_ms(ece_pt)} |")
+    d_auprc = np.array(auprc_pt) - np.array(auprc_sc)
+    w_auprc = E.wilcoxon_report(auprc_pt, auprc_sc)
+    out.append(f"| **Δ (pretrain − scratch)** | {_fmt_ms(np.array(auroc_pt)-np.array(auroc_sc))} | **{_fmt_ms(d_auprc)}** (p={w_auprc['p']:.3f}) | {_fmt_ms(np.array(ece_pt)-np.array(ece_sc))} |")
+
     metrics_list = ["accuracy", "f1", "sensitivity", "specificity", "precision"]
-    out = []
-    out.append(f"### Table II: Transfer Learning Ablation (SisFall Test, n = {len(seeds)} seeds, readout={readout})\n")
-    out.append("#### Window-Level (threshold = 0.5)")
-    out.append("| Condition | " + " | ".join(m.capitalize() for m in metrics_list) + " |")
-    out.append("|---| " + " | ".join(["---:"] * len(metrics_list)) + " |")
+    blocks = [
+        ("B. Window-Level (Fixed Threshold = 0.5)", "win_t05", False),
+        ("C. Window-Level (Validation F1-Optimal Threshold)", "win_topt", False),
+        ("D. Window-Level (Matched 95% Validation Sensitivity Threshold)", "win_ts95", False),
+        ("E. Primary Endpoint: Trial-Level (≥2 Consecutive Windows, Threshold = 0.5)", "trial_t05_n2", True),
+        ("F. Trial-Level (≥2 Consecutive Windows, Validation F1-Optimal Threshold)", "trial_topt_n2", True),
+    ]
+    for title, key, has_fa in blocks:
+        cols = [m.capitalize() for m in metrics_list] + (["FA/hr"] if has_fa else [])
+        out.append(f"\n#### {title}")
+        out.append("| Condition | " + " | ".join(cols) + " |")
+        out.append("|---|" + "|".join(["---:"] * len(cols)) + "|")
+        keys = metrics_list + (["fa_per_hour"] if has_fa else [])
+        sc_vals = {m: [sc_by_s[s][key][m] for s in seeds] for m in keys}
+        pt_vals = {m: [pt_by_s[s][key][m] for s in seeds] for m in keys}
+        deltas = {m: np.array(pt_vals[m]) - np.array(sc_vals[m]) for m in keys}
 
-    for level, prefix in [("Window", "win_t05"), ("Trial (n=2)", "trial_t05_n2")]:
-        sc_vals = {m: [sc_by_s[s][prefix][m] for s in seeds] for m in metrics_list}
-        pt_vals = {m: [pt_by_s[s][prefix][m] for s in seeds] for m in metrics_list}
+        out.append("| Scratch | " + " | ".join(
+            _fmt_ms(sc_vals[m], digits=2 if m in ("accuracy", "fa_per_hour") else 4, pct=(m == "accuracy"))
+            for m in keys) + " |")
+        out.append("| Pre-trained | " + " | ".join(
+            _fmt_ms(pt_vals[m], digits=2 if m in ("accuracy", "fa_per_hour") else 4, pct=(m == "accuracy"))
+            for m in keys) + " |")
+        out.append("| **Δ (pretrain − scratch)** | " + " | ".join(
+            _fmt_ms(deltas[m], digits=2 if m in ("accuracy", "fa_per_hour") else 4, pct=(m == "accuracy"))
+            for m in keys) + " |")
+        out.append("| Wilcoxon two-sided p | " + " | ".join(
+            f"{E.wilcoxon_report(pt_vals[m], sc_vals[m])['p']:.3f}" for m in keys) + " |")
 
-        row_sc = [f"{np.mean(sc_vals[m]):.4f} ± {np.std(sc_vals[m], ddof=1):.4f}" for m in metrics_list]
-        row_pt = [f"{np.mean(pt_vals[m]):.4f} ± {np.std(pt_vals[m], ddof=1):.4f}" for m in metrics_list]
+        tost = E.tost_paired(deltas["f1"], margin=C.EQUIVALENCE_MARGIN_F1)
+        w_f1 = E.wilcoxon_report(pt_vals["f1"], sc_vals["f1"])
+        out.append(
+            f"\n*Inference on F1: TOST (±{C.EQUIVALENCE_MARGIN_F1:.2f} margin) "
+            f"p_TOST = {tost['p_tost']:.4f}, 90% CI = [{tost['ci_lo']:+.4f}, {tost['ci_hi']:+.4f}], "
+            f"equivalent = {tost['equivalent']}. Wilcoxon exact two-sided (zero_method='wilcox', "
+            f"n={w_f1['n']}, ties/zeros={w_f1['zeros']}, min attainable p={w_f1['min_attainable_p']:.4f}).*"
+        )
 
-        deltas = {m: np.array(pt_vals[m]) - np.array(sc_vals[m]) for m in metrics_list}
-        row_delta = [f"{np.mean(deltas[m]):+.4f} ± {np.std(deltas[m], ddof=1):.4f}" for m in metrics_list]
-        row_p = [f"{E.wilcoxon_report(pt_vals[m], sc_vals[m])['p']:.3f}" for m in metrics_list]
-
-        if level == "Trial (n=2)":
-            out.append(f"\n#### Trial-Level (≥2 consecutive windows, Duan protocol)")
-            out.append("| Condition | " + " | ".join(m.capitalize() for m in metrics_list) + " |")
-            out.append("|---| " + " | ".join(["---:"] * len(metrics_list)) + " |")
-
-        out.append(f"| Scratch (No pre-train) | " + " | ".join(row_sc) + " |")
-        out.append(f"| Pre-trained (UniMiB)   | " + " | ".join(row_pt) + " |")
-        out.append(f"| **Δ (pretrain - scratch)** | " + " | ".join(row_delta) + " |")
-        out.append(f"| p-value (Wilcoxon)      | " + " | ".join(row_p) + " |")
-
-        # Add TOST for F1
-        tost_res = E.tost_paired(deltas["f1"], margin=C.EQUIVALENCE_MARGIN_F1)
-        out.append(f"\n*TOST Equivalence (margin ±{C.EQUIVALENCE_MARGIN_F1}) for {level} F1: p_tost={tost_res['p_tost']:.4f}, 90% CI=[{tost_res['ci_lo']:+.4f}, {tost_res['ci_hi']:+.4f}], Equivalent={tost_res['equivalent']}*")
-
+    # Subject-level paired bootstrap CI on seed 0
+    s0_pt, s0_sc = f"{prefix_filter}_pt_{readout}_s0", f"{prefix_filter}_sc_{readout}_s0"
+    if store.done(s0_pt) and store.done(s0_sc):
+        d_pt, te = R.load_run(store, s0_pt)
+        d_sc, _ = R.load_run(store, s0_sc)
+        tt_pt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_pt["p_test"] >= 0.5).astype(int), 2)
+        tt_sc = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_sc["p_test"] >= 0.5).astype(int), 2)
+        boot = E.paired_subject_bootstrap(tt_pt, tt_sc, metric="f1", n_boot=2000, seed=0)
+        out.append(
+            f"\n*Subject-cluster paired bootstrap (2,000 resamples over test subjects, seed 0): "
+            f"ΔF1_trial = {boot['diff']:+.4f}, 95% CI = [{boot['ci_lo']:+.4f}, {boot['ci_hi']:+.4f}].*"
+        )
     return "\n".join(out)
 
 
-def build_table_consecutive(store: R.Store, run_id: str):
-    """Table VI: Consecutive-window sensitivity sweep (n=1, 2, 3) on saved run."""
-    if not store.done(run_id):
-        return f"Run {run_id} not found."
-    d, te = R.load_run(store, run_id)
-    p_te = d["p_test"]
+def build_table_transfer_extensions(store: R.Store):
+    """Subject-wise k-fold CV, Fine-tuning recipes, Low-data regimes, Readout ablation, and Control source."""
+    rows = store.rows()
+    out = ["### Table II-B — Transfer Redesign: K-Fold CV, Fine-Tuning Recipes, Low-Data Regimes & Readout Ablation"]
 
-    out = [f"### Table: Window Aggregation Sensitivity for {run_id}"]
-    out.append("| Threshold Rule | n_consec | Accuracy | F1 | Sensitivity | Specificity | Precision | FA / hr |")
+    # 1. Readout ablation (hn vs last across seeds)
+    hn_sc = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_hn_s")]
+    la_sc = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_legacy_last_s")]
+    if hn_sc and la_sc:
+        out.append("\n#### 1. BiGRU Readout Ablation (`hn` Concatenated Final States vs Legacy `last` Step)")
+        out.append("| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial F1 (n=2) |")
+        out.append("|---|---|---:|---:|---:|---:|---:|")
+        for label, group in [
+            ("Corrected `hn` (`[h_fwd, h_bwd]`)", hn_sc),
+            ("Legacy `last` (`out[:, -1, :]`)", la_sc),
+            ("Corrected `hn` (Pre-trained)", [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s")]),
+            ("Legacy `last` (Pre-trained)", [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_legacy_last_s")]),
+        ]:
+            if group:
+                out.append(
+                    f"| {label.split('(')[0].strip()} | {label} | {len(group)} | "
+                    f"{_fmt_ms([r['win_t05']['f1'] for r in group])} | "
+                    f"{_fmt_ms([r['win_t05']['sensitivity'] for r in group])} | "
+                    f"{_fmt_ms([r['auprc'] for r in group])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in group])} |"
+                )
+
+    # 2. Subject-wise 5-fold CV
+    cv_pt = [r for r in rows if r.get("run_id", "").startswith("cv5_pt_f")]
+    cv_sc = [r for r in rows if r.get("run_id", "").startswith("cv5_sc_f")]
+    if cv_pt and cv_sc:
+        out.append("\n#### 2. Stratified 5-Fold Subject-Independent Cross-Validation (38 Subjects)")
+        out.append("| Condition | Folds | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        for name, grp in [("Scratch (5-fold CV)", cv_sc), ("Pre-trained (5-fold CV)", cv_pt)]:
+            out.append(
+                f"| {name} | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
+                f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                f"{_fmt_ms([r['trial_t05_n2']['sensitivity'] for r in grp])} | "
+                f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in grp])} |"
+            )
+
+    # 3. Fine-tuning recipes
+    rec_rows = [r for r in rows if r.get("run_id", "").startswith("recipe_")]
+    if rec_rows:
+        out.append("\n#### 3. Fine-Tuning Recipe Comparison (Pre-trained UniMiB → SisFall)")
+        out.append("| Recipe | Seeds | Window F1 | Window AUPRC | Trial F1 (n=2) |")
+        out.append("|---|---:|---:|---:|---:|")
+        for rec in C.RECIPES if hasattr(C, "RECIPES") else ["full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"]:
+            grp = [r for r in rec_rows if r.get("recipe") == rec]
+            if grp:
+                out.append(
+                    f"| `{rec}` | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
+                    f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} |"
+                )
+
+    # 4. Low-data regimes
+    low_rows = [r for r in rows if r.get("run_id", "").startswith("lowdata_")]
+    if low_rows:
+        out.append("\n#### 4. Low-Data Regime Transfer (10%, 25%, 50% of SisFall Training Subjects)")
+        out.append("| Training Subjects Fraction | Scratch Window F1 | Pre-trained Window F1 | Scratch Trial F1 | Pre-trained Trial F1 | Δ Trial F1 |")
+        out.append("|---:|---:|---:|---:|---:|---:|")
+        for frac in (0.10, 0.25, 0.50):
+            sc_g = [r for r in low_rows if abs(r.get("frac", 0) - frac) < 1e-3 and not r.get("source")]
+            pt_g = [r for r in low_rows if abs(r.get("frac", 0) - frac) < 1e-3 and r.get("source")]
+            if sc_g and pt_g:
+                d_tr = np.mean([r["trial_t05_n2"]["f1"] for r in pt_g]) - np.mean([r["trial_t05_n2"]["f1"] for r in sc_g])
+                out.append(
+                    f"| {int(frac*100)}% ({sc_g[0].get('n_train_subjects', '?')} subj) | "
+                    f"{_fmt_ms([r['win_t05']['f1'] for r in sc_g])} | {_fmt_ms([r['win_t05']['f1'] for r in pt_g])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in sc_g])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in pt_g])} | "
+                    f"{d_tr:+.4f} |"
+                )
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Table III: Quantization
+def build_table_quantization(store: R.Store):
+    rows = store.rows()
+    onnx_rows = [r for r in rows if r.get("kind") in ("onnx", "qat")]
+    out = ["### Table III — Quantization & Graph Audit Benchmark (SisFall Test)"]
+    if not onnx_rows:
+        out.append("*(No ONNX/QAT evaluation runs found yet.)*")
+    else:
+        out.append("| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|")
+        for r in onnx_rows:
+            name = r.get("variant") or f"QAT ({r.get('qat_scope')})"
+            nat = "Yes (FP32 GRU)" if r.get("has_native_gru") or r.get("qat_scope") == "cnn_only" else "No (Quantized)"
+            out.append(
+                f"| {name} | {r.get('file_kb', 0):.1f} | {r.get('int8_weight_share', 0):.1%} | {nat} | "
+                f"{r['win_t05']['f1']:.4f} | {r['win_t05']['sensitivity']:.4f} | {r['win_t05']['specificity']:.4f} | "
+                f"{r['auprc']:.4f} | {r['trial_t05_n2']['f1']:.4f} | {r['trial_t05_n2']['sensitivity']:.4f} | "
+                f"{r['trial_t05_n2']['specificity']:.4f} |"
+            )
+
+    sens_p = os.path.join(store.out, "layer_sensitivity.json")
+    if os.path.exists(sens_p):
+        sens = json.load(open(sens_p))
+        out.append("\n#### Table III-B — Per-Block Quantization Sensitivity (Single Block Quantized to INT8, Others FP32)")
+        out.append(f"*FP32 Baseline Window F1 = {sens['fp32_baseline']['f1']:.4f}, AUPRC = {sens['fp32_baseline']['auprc']:.4f}*")
+        out.append("| Architectural Block | Quantized Nodes | Block INT8 Share | Window F1 | ΔF1 vs FP32 | Window AUPRC | ΔAUPRC |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        for bname, bm in sens["blocks"].items():
+            out.append(
+                f"| `{bname}` | {bm['n_nodes']} | {bm['int8_weight_share']:.1%} | "
+                f"{bm['f1']:.4f} | {bm['delta_f1']:+.4f} | {bm['auprc']:.4f} | {bm['delta_auprc']:+.4f} |"
+            )
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Table IV: Pi 4 Benchmark
+def build_table_pi_benchmark(store: R.Store):
+    pi_p = os.path.join(store.out, "pi_benchmark_results.json")
+    out = ["### Table IV — Raspberry Pi 4 Deployment Benchmark (Broadcom BCM2711, Cortex-A72)"]
+    if not os.path.exists(pi_p):
+        out.append("*(Copy `pi_benchmark_results.json` from the Raspberry Pi 4 into the output directory to populate Table IV.)*")
+        return "\n".join(out)
+    d = json.load(open(pi_p))
+    tel = d.get("telemetry", {})
+    out.append(
+        f"*Hardware Telemetry: Clock = {tel.get('freq_mhz')} MHz | "
+        f"`vcgencmd get_throttled` = `{tel.get('throttled_hex')}` | Start Temp = {tel.get('temp_c')}°C*"
+    )
+    out.append("| Variant | File (KB) | Weights (KB) | 1-Thread Mean ± Std (ms) | 1-Thread P95 / P99 (ms) | 4-Thread Mean ± Std (ms) | 4-Thread P95 / P99 (ms) | Host Agreement |")
     out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
-
-    for tag, thr in [("Fixed 0.5", 0.5), ("Val F1-optimal", E.pick_threshold(d["y_val"], d["p_val"], "f1"))]:
-        pred = (p_te >= thr).astype(int)
-        for n in [1, 2, 3]:
-            tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, pred, n=n)
-            m = E.trial_metrics(tt)
-            fa = E.false_alarms_per_hour(tt, te.trial_seconds)
-            out.append(f"| {tag} | {n} | {m['accuracy']:.2%} | {m['f1']:.4f} | {m['sensitivity']:.4f} | {m['specificity']:.4f} | {m['precision']:.4f} | {fa:.2f} |")
-
+    for name, b in d.get("benchmarks", {}).items():
+        t1, t4 = b["threads_1"], b["threads_4"]
+        agr = f"{b.get('host_decision_agreement', 1.0):.2%}" if "host_decision_agreement" in b else "—"
+        out.append(
+            f"| {name} | {b['file_kb']:.1f} | {b['weight_kb']:.1f} | "
+            f"{t1['mean_ms']:.3f} ± {t1['std_ms']:.3f} | {t1['p95_ms']:.3f} / {t1['p99_ms']:.3f} | "
+            f"{t4['mean_ms']:.3f} ± {t4['std_ms']:.3f} | {t4['p95_ms']:.3f} / {t4['p99_ms']:.3f} | {agr} |"
+        )
+    if "op_profiling_ms" in d:
+        out.append("\n#### Table IV-B — Per-Operator Execution Time Breakdown (ms / inference, ORT Profiler)")
+        out.append("| Variant | Top Operators (ms / inference) |")
+        out.append("|---|---|")
+        for name, prof in d["op_profiling_ms"].items():
+            top_str = ", ".join(f"`{k}`: {v:.3f} ms" for k, v in list(prof.items())[:6])
+            out.append(f"| {name} | {top_str} |")
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Table V: Baselines, Ablations & Scaling
+def build_table_baselines_and_hardware(store: R.Store):
+    rows = store.rows()
+    out = ["### Table V — Architectural Baselines, Component Ablations, Size Scaling & Analytical Hardware Profile"]
+    out.append("| Model / Ablation | Params | MACs | FP32 / INT8 Wt (KB) | Peak Act SRAM FP32/INT8 (KB) | Bytes Moved FP32/INT8 (KB) | STM32F407 168MHz Opt/Real (ms) | Window F1 | Window AUPRC | Trial F1 (n=2) |")
+    out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+
+    specs = [
+        ("FallNet (Full, Proposed)", "fallnet", "sisfall_sc_hn_s"),
+        ("FallNet-S (Scaled ~10.7K)", "fallnet_S", "sisfall_scale_fallnet_S_s"),
+        ("FallNet-XS (Scaled ~5.2K)", "fallnet_XS", "sisfall_scale_fallnet_XS_s"),
+        ("FallNet w/o SE Attention", "fallnet_no_se", "ablation_fallnet_no_se_s"),
+        ("FallNet w/o BiGRU", "fallnet_no_gru", "ablation_fallnet_no_gru_s"),
+        ("FallNet Standard-Conv (≤20K)", "fallnet_std_conv", "ablation_fallnet_std_conv_s"),
+        ("FallNet Standard-Conv (Unscaled Ref)", "fallnet_std_conv_unscaled", None),
+        ("BaselineCNN (Plain 1D-CNN)", "baseline_cnn", "sisfall_baseline_cnn_s"),
+        ("CNN-BiLSTM (Duan-style ≤20K)", "cnn_lstm", "sisfall_cnn_lstm_s"),
+    ]
+    for label, mname, prefix in specs:
+        hp = M.hardware_profile(M.build_model(mname))
+        f4 = hp["mcu_projections"]["STM32F407 (Cortex-M4)"]
+        grp = [r for r in rows if prefix and r.get("run_id", "").startswith(prefix)] if prefix else []
+        wf1 = _fmt_ms([r["win_t05"]["f1"] for r in grp]) if grp else "*(ref only)*"
+        wau = _fmt_ms([r["auprc"] for r in grp]) if grp else "—"
+        tf1 = _fmt_ms([r["trial_t05_n2"]["f1"] for r in grp]) if grp else "—"
+        out.append(
+            f"| {label} | {hp['params']:,} | {hp['macs']['total']:,} | "
+            f"{hp['fp32_weight_kb']:.1f} / {hp['int8_ideal_weight_kb']:.1f} | "
+            f"{hp['peak_activation_kb_fp32']:.1f} / {hp['peak_activation_kb_int8']:.1f} | "
+            f"{hp['bytes_moved_kb_fp32']:.1f} / {hp['bytes_moved_kb_int8']:.1f} | "
+            f"{f4['optimistic_ms']:.2f} / {f4['realistic_ms']:.2f} | {wf1} | {wau} | {tf1} |"
+        )
+
+    for cl_label, cl_prefix in [
+        ("Random Forest (36 Engineered Features)", "classical_rf_s"),
+        ("Peak-|a| Threshold Detector", "classical_threshold_s"),
+    ]:
+        grp = [r for r in rows if r.get("run_id", "").startswith(cl_prefix)]
+        if grp:
+            out.append(
+                f"| {cl_label} | — | — | — | — | — | — | "
+                f"{_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
+                f"{_fmt_ms([r['auprc'] for r in grp])} | "
+                f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} |"
+            )
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Table VI: Consecutive Window Sweep
+def build_table_consecutive(store: R.Store, run_id: str = "sisfall_pt_hn_s0"):
+    rows = store.rows()
+    target_runs = [r for r in rows if r.get("run_id") in (
+        "sisfall_pt_hn_s0", "sisfall_sc_hn_s0", "sisfall_baseline_cnn_s0",
+        "onnx_manual_fp32", "onnx_manual_int8_qop", "onnx_manual_int8dr",
+        "qat_cnn_only_s0", "qat_full_manual_s0",
+    )]
+    if not target_runs and store.done(run_id):
+        d, te = R.load_run(store, run_id)
+        p_te = d["p_test"]
+        out = [f"### Table VI — Window Aggregation Sensitivity (`{run_id}`)"]
+        out.append("| Threshold Rule | n_consec | Accuracy | F1 | Sensitivity | Specificity | Precision | FA / hr |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for tag, thr in [("Fixed 0.5", 0.5), ("Val F1-optimal", E.pick_threshold(d["y_val"], d["p_val"], "f1"))]:
+            pred = (p_te >= thr).astype(int)
+            for n in (1, 2, 3):
+                tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, pred, n=n)
+                m = E.trial_metrics(tt)
+                fa = E.false_alarms_per_hour(tt, te.trial_seconds)
+                out.append(f"| {tag} | {n} | {m['accuracy']:.2%} | {m['f1']:.4f} | {m['sensitivity']:.4f} | {m['specificity']:.4f} | {m['precision']:.4f} | {fa:.2f} |")
+        return "\n".join(out)
+
+    out = ["### Table VI — Consecutive-Window Aggregation Sensitivity (n ∈ {1, 2, 3}, N = 788 Trials)"]
+    out.append("| Model / Variant | n_consec | Acc (0.5) | F1 (0.5) | Sens (0.5) | Spec (0.5) | FA/hr (0.5) | F1 (Val-Opt) | FA/hr (Val-Opt) |")
+    out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for r in target_runs:
+        rid = r.get("variant") or r.get("run_id")
+        for n in (1, 2, 3):
+            m05 = r[f"trial_t05_n{n}"]
+            mop = r[f"trial_topt_n{n}"]
+            out.append(
+                f"| `{rid}` | {n} | {m05['accuracy']:.2%} | {m05['f1']:.4f} | "
+                f"{m05['sensitivity']:.4f} | {m05['specificity']:.4f} | {m05['fa_per_hour']:.2f} | "
+                f"{mop['f1']:.4f} | {mop['fa_per_hour']:.2f} |"
+            )
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------ Table VII: KFall, Cohorts, Per-ADL & Robustness
+def build_table_kfall_and_diagnostics(store: R.Store):
+    rows = store.rows()
+    out = ["### Table VII — Cross-Dataset (KFall Control Source), Cohort, Per-ADL Error & Robustness Analysis"]
+
+    # 1. KFall in-domain & KFall -> SisFall transfer
+    kf_sc = [r for r in rows if r.get("run_id", "").startswith("kfall_sc_hn_s")]
+    kf2sf = [r for r in rows if r.get("run_id", "").startswith("sisfall_from_kfall_s")]
+    zs_rows = [r for r in rows if r.get("kind") == "zero_shot"]
+    if kf_sc or kf2sf or zs_rows:
+        out.append("\n#### 1. KFall In-Domain & Waist-to-Waist Control-Source Transfer (KFall → SisFall)")
+        out.append("| Experiment | Seeds | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        for label, grp in [
+            ("KFall In-Domain (Scratch)", kf_sc),
+            ("SisFall Fine-Tuned from KFall (Waist Control Source)", kf2sf),
+            ("Zero-Shot Cross-Dataset", zs_rows),
+        ]:
+            if grp:
+                out.append(
+                    f"| {label} | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
+                    f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['sensitivity'] for r in grp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in grp])} |"
+                )
+
+    # 2. Young vs Elderly + Per-ADL False Positives on Seed 0
+    if store.done("sisfall_pt_hn_s0"):
+        d, te = R.load_run(store, "sisfall_pt_hn_s0")
+        tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d["p_test"] >= 0.5).astype(int), n=2)
+        cohorts = E.per_cohort_metrics(tt)
+        if cohorts:
+            out.append("\n#### 2. SisFall Demographic Cohort Performance (Young `SA` vs Elderly `SE`, Trial n=2)")
+            out.append("| Cohort | Accuracy | F1 | Sensitivity | Specificity | Precision |")
+            out.append("|---|---:|---:|---:|---:|---:|")
+            for cname, cm in cohorts.items():
+                out.append(f"| {cname.capitalize()} | {cm['accuracy']:.2%} | {cm['f1']:.4f} | {cm['sensitivity']:.4f} | {cm['specificity']:.4f} | {cm['precision']:.4f} |")
+
+        fp_df = E.per_activity_false_positive_rate(tt)
+        fp_nonzero = fp_df[fp_df["fp"] > 0]
+        out.append("\n#### 3. Per-ADL False-Positive Breakdown (Test Set ADL Activities D01–D19)")
+        if len(fp_nonzero) == 0:
+            out.append("*Zero false-positive trials across all ADL categories at n=2.*")
+        else:
+            out.append("| ADL Code | False Alarms (Trials) | Total Trials | FP Rate |")
+            out.append("|---|---:|---:|---:|")
+            for act_code, r in fp_nonzero.iterrows():
+                out.append(f"| `{act_code}` | {int(r['fp'])} | {int(r['n'])} | {r['fp_rate']:.1%} |")
+
+    # 3. Robustness sweep
+    rob_p = os.path.join(store.out, "robustness.json")
+    if os.path.exists(rob_p):
+        rob = json.load(open(rob_p))
+        out.append("\n#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test)")
+        out.append("| Perturbation | Level | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---|---:|---:|---:|---:|---:|")
+        for k, v in rob.get("noise_sweep", {}).items():
+            w, t = v["window"], v["trial_n2"]
+            out.append(f"| Additive Gaussian Noise | {k} | {w['f1']:.4f} | {w['auprc']:.4f} | {t['f1']:.4f} | {t['sensitivity']:.4f} | {t['specificity']:.4f} |")
+        for k, v in rob.get("rotation_sweep", {}).items():
+            w, t = v["window"], v["trial_n2"]
+            out.append(f"| 3D Sensor Axis Rotation | {k} | {w['f1']:.4f} | {w['auprc']:.4f} | {t['f1']:.4f} | {t['sensitivity']:.4f} | {t['specificity']:.4f} |")
+    return "\n".join(out)
+
+
+def generate_figures(store: R.Store, fig_dir: str):
+    """Generate ROC/PR curves and robustness plots from saved run artefacts."""
+    import matplotlib.pyplot as plt
+    os.makedirs(fig_dir, exist_ok=True)
+    if store.done("sisfall_pt_hn_s0") and store.done("sisfall_sc_hn_s0"):
+        d_pt, te = R.load_run(store, "sisfall_pt_hn_s0")
+        d_sc, _ = R.load_run(store, "sisfall_sc_hn_s0")
+        c_pt = E.roc_pr_curves(te.y, d_pt["p_test"])
+        c_sc = E.roc_pr_curves(te.y, d_sc["p_test"])
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
+        ax1.plot(c_pt["fpr"], c_pt["tpr"], label="Pre-trained (UniMiB)", lw=2)
+        ax1.plot(c_sc["fpr"], c_sc["tpr"], label="From Scratch", lw=2, ls="--")
+        ax1.plot([0, 1], [0, 1], "k:", alpha=0.4)
+        ax1.set_xlabel("False Positive Rate"); ax1.set_ylabel("True Positive Rate (Sensitivity)")
+        ax1.set_title("Window-Level ROC Curve"); ax1.legend(); ax1.grid(alpha=0.3)
+
+        ax2.plot(c_pt["recall"], c_pt["precision"], label="Pre-trained (UniMiB)", lw=2)
+        ax2.plot(c_sc["recall"], c_sc["precision"], label="From Scratch", lw=2, ls="--")
+        ax2.set_xlabel("Recall (Sensitivity)"); ax2.set_ylabel("Precision")
+        ax2.set_title("Window-Level Precision-Recall Curve"); ax2.legend(); ax2.grid(alpha=0.3)
+        plt.tight_layout()
+        plt.savefig(os.path.join(fig_dir, "figure_roc_pr_curves.png"), dpi=200)
+        plt.close(fig)
+
+
+def build_all_markdown(store: R.Store) -> str:
+    sections = [
+        "# Generated Manuscript & Supplementary Tables (Single-Source Report)\n",
+        build_table_transfer(store, readout="hn"),
+        build_table_transfer_extensions(store),
+        build_table_quantization(store),
+        build_table_pi_benchmark(store),
+        build_table_baselines_and_hardware(store),
+        build_table_consecutive(store),
+        build_table_kfall_and_diagnostics(store),
+    ]
+    return "\n\n---\n\n".join(sections) + "\n"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate manuscript tables from runs")
-    parser.add_argument("--out_dir", default=C.OUT_DIR, help="Path to output directory")
+    parser = argparse.ArgumentParser(description="Generate all manuscript tables from saved runs")
+    parser.add_argument("--out_dir", default=C.OUT_DIR, help="Path to fallnet_out directory")
+    parser.add_argument("--write_md", default=None, help="Optional markdown file to write full report")
+    parser.add_argument("--plots", action="store_true", help="Generate ROC/PR figures")
     args = parser.parse_args()
 
     store = R.Store(args.out_dir)
-    print("Store summary rows:", len(store.rows()))
-    t2 = build_table_transfer(store)
-    print(t2)
+    md = build_all_markdown(store)
+    print(md)
+    if args.write_md:
+        os.makedirs(os.path.dirname(os.path.abspath(args.write_md)), exist_ok=True)
+        with open(args.write_md, "w", encoding="utf-8") as f:
+            f.write(md)
+        print(f"\nSaved full markdown report to: {args.write_md}")
+    if args.plots:
+        generate_figures(store, os.path.join(args.out_dir, "figures"))
 
 
 if __name__ == "__main__":
