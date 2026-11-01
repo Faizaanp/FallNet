@@ -359,8 +359,17 @@ def load_run(store: Store, run_id: str):
     ts = {}
     if "ts_keys" in d and "ts_vals" in d:
         ts = dict(zip(d["ts_keys"].tolist(), d["ts_vals"].tolist()))
-    te = D.Windows(np.zeros((len(d["y_test"]), 1, 4), np.float32), d["y_test"], d["trial"], d["subject"],
-                   d["activity"], d["widx"], ts)
+    n_samples = len(d["y_test"])
+    dummy_x = np.zeros((n_samples, 1, 4), dtype=np.float32)
+    te = D.Windows(
+        dummy_x,
+        d["y_test"],
+        d["trial"],
+        d["subject"],
+        d["activity"],
+        d["widx"],
+        ts,
+    )
     return d, te
 
 

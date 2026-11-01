@@ -176,8 +176,13 @@ class FallNet(nn.Module):
             self.gru = None
             self.temporal_proj = nn.Sequential(nn.Linear(c3, 2 * gh), nn.ReLU())
 
+        head = nn.Linear(ch, num_classes)
         self.classifier = nn.Sequential(
-            nn.Linear(2 * gh, ch), nn.ReLU(), nn.Dropout(0.3), nn.Linear(ch, num_classes))
+            nn.Linear(2 * gh, ch),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            head,
+        )
 
     # -- helpers ------------------------------------------------------------
     def features(self, x):
@@ -219,8 +224,18 @@ class FallNet(nn.Module):
         in_f = self.classifier[0].in_features
         hid = self.classifier[0].out_features
         fc1 = self.classifier[0] if keep_fc1 else nn.Linear(in_f, hid)
+        head = nn.Linear(hid, num_classes)
         self.classifier = nn.Sequential(
-            fc1, nn.ReLU(), nn.Dropout(0.3), nn.Linear(hid, num_classes))
+            fc1,
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            head,
+        )
+        try:
+            device = next(self.parameters()).device
+            self.classifier.to(device)
+        except StopIteration:
+            pass
         return self
 
 
@@ -230,21 +245,32 @@ class BaselineCNN(nn.Module):
     def __init__(self, num_classes: int = 1, in_channels: int = 4, widths=(32, 48, 72, 32)):
         super().__init__()
         a, b, c, h = widths
+        head = nn.Linear(h, num_classes)
         self.net = nn.Sequential(
             nn.Conv1d(in_channels, a, 5, padding=2), nn.BatchNorm1d(a), nn.ReLU(), nn.MaxPool1d(2),
             nn.Conv1d(a, b, 3, padding=1), nn.BatchNorm1d(b), nn.ReLU(), nn.MaxPool1d(2),
             nn.Conv1d(b, c, 3, padding=1), nn.BatchNorm1d(c), nn.ReLU(),
             nn.AdaptiveAvgPool1d(1), nn.Flatten(),
-            nn.Linear(c, h), nn.ReLU(), nn.Dropout(0.3), nn.Linear(h, num_classes))
+            nn.Linear(c, h), nn.ReLU(), nn.Dropout(0.3), head,
+        )
 
     def forward(self, x):
         return self.net(x.permute(0, 2, 1))
 
     def replace_head(self, num_classes: int, keep_fc1: bool = False):
         fc1 = self.net[10]
-        c, h = fc1.in_features, fc1.out_features
-        self.net[10] = fc1 if keep_fc1 else nn.Linear(c, h)
-        self.net[13] = nn.Linear(h, num_classes)
+        c = fc1.in_features
+        h = fc1.out_features
+        new_fc1 = fc1 if keep_fc1 else nn.Linear(c, h)
+        new_head = nn.Linear(h, num_classes)
+        try:
+            device = next(self.parameters()).device
+            new_fc1.to(device)
+            new_head.to(device)
+        except StopIteration:
+            pass
+        self.net[10] = new_fc1
+        self.net[13] = new_head
         return self
 
 
@@ -260,8 +286,13 @@ class CNNLSTM(nn.Module):
             nn.Conv1d(b, c, 3, padding=1), nn.BatchNorm1d(c), nn.ReLU(),
         )
         self.lstm = nn.LSTM(c, lh, batch_first=True, bidirectional=True)
+        head = nn.Linear(ch, num_classes)
         self.classifier = nn.Sequential(
-            nn.Linear(2 * lh, ch), nn.ReLU(), nn.Dropout(0.3), nn.Linear(ch, num_classes))
+            nn.Linear(2 * lh, ch),
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            head,
+        )
 
     def forward(self, x):
         f = self.conv(x.permute(0, 2, 1)).permute(0, 2, 1)
@@ -273,8 +304,18 @@ class CNNLSTM(nn.Module):
         in_f = self.classifier[0].in_features
         hid = self.classifier[0].out_features
         fc1 = self.classifier[0] if keep_fc1 else nn.Linear(in_f, hid)
+        head = nn.Linear(hid, num_classes)
         self.classifier = nn.Sequential(
-            fc1, nn.ReLU(), nn.Dropout(0.3), nn.Linear(hid, num_classes))
+            fc1,
+            nn.ReLU(),
+            nn.Dropout(0.3),
+            head,
+        )
+        try:
+            device = next(self.parameters()).device
+            self.classifier.to(device)
+        except StopIteration:
+            pass
         return self
 
 
