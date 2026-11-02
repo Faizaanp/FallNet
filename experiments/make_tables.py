@@ -152,10 +152,20 @@ def build_table_transfer_extensions(store: R.Store):
     # 1. Readout ablation (hn vs last across seeds)
     hn_sc = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_hn_s")]
     la_sc = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_legacy_last_s")]
+    pt_hn_17 = [r for r in rows if r.get("kind") == "pretrain" and r.get("readout") == "hn"]
+    pt_la_17 = [r for r in rows if r.get("kind") == "pretrain" and r.get("readout") == "last"]
     if hn_sc and la_sc:
         out.append("\n#### 1. BiGRU Readout Ablation (`hn` Concatenated Final States vs Legacy `last` Step)")
-        out.append("| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial F1 (n=2) |")
-        out.append("|---|---|---:|---:|---:|---:|---:|")
+        if pt_hn_17 and pt_la_17:
+            out.append(
+                f"*Stage 1 UniMiB-SHAR 17-Class Pre-Training ({len(pt_hn_17)} seeds): "
+                f"Corrected `hn` Val Acc = {_fmt_ms([r['val_acc'] for r in pt_hn_17], digits=2, pct=True)}, "
+                f"Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_hn_17], digits=2, pct=True)}** vs. "
+                f"Legacy `last` Val Acc = {_fmt_ms([r['val_acc'] for r in pt_la_17], digits=2, pct=True)}, "
+                f"Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_la_17], digits=2, pct=True)}**.*"
+            )
+        out.append("| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) |")
+        out.append("|---|---|---:|---:|---:|---:|---:|---:|")
         for label, group in [
             ("Corrected `hn` (`[h_fwd, h_bwd]`)", hn_sc),
             ("Legacy `last` (`out[:, -1, :]`)", la_sc),
@@ -168,6 +178,7 @@ def build_table_transfer_extensions(store: R.Store):
                     f"{_fmt_ms([r['win_t05']['f1'] for r in group])} | "
                     f"{_fmt_ms([r['win_t05']['sensitivity'] for r in group])} | "
                     f"{_fmt_ms([r['auprc'] for r in group])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['accuracy'] for r in group], digits=2, pct=True)} | "
                     f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in group])} |"
                 )
         # Paired (matched-seed) hn - last difference, from-scratch condition
@@ -191,8 +202,8 @@ def build_table_transfer_extensions(store: R.Store):
     cv_sc = [r for r in rows if r.get("run_id", "").startswith("cv5_sc_f")]
     if cv_pt and cv_sc:
         out.append("\n#### 2. Stratified 5-Fold Subject-Independent Cross-Validation (38 Subjects)")
-        out.append("| Condition | Folds | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
-        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        out.append("| Condition | Folds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
         for name, grp in [("Scratch (5-fold CV)", cv_sc), ("Pre-trained (5-fold CV)", cv_pt)]:
             out.append(
                 f"| {name} | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
@@ -205,8 +216,8 @@ def build_table_transfer_extensions(store: R.Store):
     rec_rows = [r for r in rows if r.get("run_id", "").startswith("recipe_")]
     if rec_rows:
         out.append("\n#### 3. Fine-Tuning Recipe Comparison (Pre-trained UniMiB → SisFall)")
-        out.append("| Recipe | Seeds | Window F1 | Window AUPRC | Trial F1 (n=2) |")
-        out.append("|---|---:|---:|---:|---:|")
+        out.append("| Recipe | Seeds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | FA/hr |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|")
         for rec in C.RECIPES if hasattr(C, "RECIPES") else ["full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"]:
             grp = [r for r in rec_rows if r.get("recipe") == rec]
             if rec == "full":   # identical to the main pre-trained transfer runs: reuse them (matched seeds)
@@ -215,7 +226,10 @@ def build_table_transfer_extensions(store: R.Store):
             if grp:
                 out.append(
                     f"| `{rec}` | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
-                    f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} |"
+                    f"{_fmt_ms([r['auprc'] for r in grp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['accuracy'] for r in grp], digits=2, pct=True)} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['fa_per_hour'] for r in grp], digits=2)} |"
                 )
 
     # 4. Low-data regimes
@@ -246,17 +260,35 @@ def build_table_quantization(store: R.Store):
     if not onnx_rows:
         out.append("*(No ONNX/QAT evaluation runs found yet.)*")
     else:
-        out.append("| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
-        out.append("|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|")
+        out.append("| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for r in onnx_rows:
             name = r.get("variant") or f"QAT ({r.get('qat_scope')}, seed {r.get('seed')})"
             nat = "Yes (FP32 GRU)" if r.get("has_native_gru") or r.get("qat_scope") == "cnn_only" else "No (Quantized)"
             out.append(
                 f"| {name} | {r.get('file_kb', 0):.1f} | {r.get('int8_weight_share', 0):.1%} | {nat} | "
                 f"{r['win_t05']['f1']:.4f} | {r['win_t05']['sensitivity']:.4f} | {r['win_t05']['specificity']:.4f} | "
-                f"{r['auprc']:.4f} | {r['trial_t05_n2']['f1']:.4f} | {r['trial_t05_n2']['sensitivity']:.4f} | "
+                f"{r['auprc']:.4f} | {r['trial_t05_n2']['accuracy']:.2%} | {r['trial_t05_n2']['f1']:.4f} | {r['trial_t05_n2']['sensitivity']:.4f} | "
                 f"{r['trial_t05_n2']['specificity']:.4f} |"
             )
+        for qscope, qlabel, nat_str in [
+            ("cnn_only", "**QAT (`cnn_only`, Mean ± SD)**", "Yes (FP32 GRU)"),
+            ("full_manual", "**QAT (`full_manual`, Mean ± SD)**", "No (Quantized)"),
+        ]:
+            qgrp = [r for r in onnx_rows if r.get("kind") == "qat" and r.get("qat_scope") == qscope]
+            if len(qgrp) > 1:
+                out.append(
+                    f"| {qlabel} (n={len(qgrp)}) | {np.mean([r.get('file_kb', 0) for r in qgrp]):.1f} | "
+                    f"{np.mean([r.get('int8_weight_share', 0) for r in qgrp]):.1%} | {nat_str} | "
+                    f"{_fmt_ms([r['win_t05']['f1'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['win_t05']['sensitivity'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['win_t05']['specificity'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['auprc'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['accuracy'] for r in qgrp], digits=2, pct=True)} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['sensitivity'] for r in qgrp])} | "
+                    f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in qgrp])} |"
+                )
 
     sens_p = os.path.join(store.out, "layer_sensitivity.json")
     if os.path.exists(sens_p):
@@ -408,6 +440,8 @@ def build_table_kfall_and_diagnostics(store: R.Store):
     kf_sc = [r for r in rows if r.get("run_id", "").startswith("kfall_sc_hn_s")]
     kf2sf = [r for r in rows if r.get("run_id", "").startswith("sisfall_from_kfall_s")]
     zs_rows = [r for r in rows if r.get("kind") == "zero_shot"]
+    zs_sf2kf = [r for r in zs_rows if r.get("run_id", "").startswith("zs_sisfall_to_kfall")]
+    zs_kf2sf = [r for r in zs_rows if r.get("run_id", "").startswith("zs_kfall_to_sisfall")]
     if kf_sc or kf2sf or zs_rows:
         out.append("\n#### 1. KFall In-Domain & Waist-to-Waist Control-Source Transfer (KFall → SisFall)")
         out.append("| Experiment | Seeds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |")
@@ -415,7 +449,9 @@ def build_table_kfall_and_diagnostics(store: R.Store):
         for label, grp in [
             ("KFall In-Domain (Scratch)", kf_sc),
             ("SisFall Fine-Tuned from KFall (Waist Control Source)", kf2sf),
-            ("Zero-Shot Cross-Dataset", zs_rows),
+            ("Zero-Shot (SisFall → KFall)", zs_sf2kf),
+            ("Zero-Shot (KFall → SisFall)", zs_kf2sf),
+            ("Zero-Shot Cross-Dataset (Pooled)", zs_rows),
         ]:
             if grp:
                 out.append(
@@ -548,12 +584,18 @@ def build_table_duan_comparison(store: R.Store):
     kf, nk = acc("kfall_sc_hn_s")
     sf, ns = acc("sisfall_sc_hn_s")
     sfp, nsp = acc("sisfall_pt_hn_s")
+    sffz, nsfz = acc("recipe_freeze10_s")
+    sfqat, nsqat = acc("qat_full_manual_s")
     cl, ncl = acc("sisfall_cnn_lstm_s")
     i8 = [r for r in rows if r.get("kind") == "onnx" and r.get("variant", "").startswith("Legacy INT8 Static")]
     i8kb = f"{i8[0]['file_kb']:.1f} (ONNX INT8) / {hp['int8_ideal_weight_kb']:.1f} (weights)" if i8 else f"{hp['int8_ideal_weight_kb']:.1f} (weights)"
     lat = f"{stm['realistic_ms']:.1f} (STM32F407 proj.)"
     out.append(f"| FallNet, scratch ({ns} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | {kf} (n={nk}) | {sf} |")
-    out.append(f"| FallNet, UniMiB pre-trained ({nsp} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfp} |")
+    out.append(f"| FallNet, UniMiB pre-trained (`full`, {nsp} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfp} |")
+    if nsfz:
+        out.append(f"| FallNet, UniMiB pre-trained (`freeze10`, {nsfz} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sffz} |")
+    if nsqat:
+        out.append(f"| FallNet, INT8 QAT (`full_manual`, {nsqat} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfqat} |")
     out.append(f"| CNN-BiLSTM re-implemented, same protocol ({ncl} seeds) | — | — | — | — | {cl} |")
     return "\n".join(out)
 
