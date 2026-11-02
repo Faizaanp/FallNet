@@ -170,6 +170,21 @@ def build_table_transfer_extensions(store: R.Store):
                     f"{_fmt_ms([r['auprc'] for r in group])} | "
                     f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in group])} |"
                 )
+        # Paired (matched-seed) hn - last difference, from-scratch condition
+        from scipy.stats import wilcoxon
+        la_by = {r["seed"]: r for r in la_sc}
+        pairs = [(r, la_by[r["seed"]]) for r in hn_sc if r["seed"] in la_by]
+        if len(pairs) >= 3:
+            for key, lab in (("f1", "Window F1"), ("accuracy", "Trial Acc (n=2)")):
+                if key == "f1":
+                    a = np.array([p[0]["win_t05"]["f1"] - p[1]["win_t05"]["f1"] for p in pairs])
+                else:
+                    a = np.array([p[0]["trial_t05_n2"]["accuracy"] - p[1]["trial_t05_n2"]["accuracy"] for p in pairs])
+                try:
+                    pv = wilcoxon(a).pvalue if np.any(a != 0) else 1.0
+                except ValueError:
+                    pv = float("nan")
+                out.append(f"\n*Paired Δ(hn − last), scratch, {len(pairs)} matched seeds, {lab}: {a.mean():+.4f} ± {a.std(ddof=1):.4f} (Wilcoxon p = {pv:.3f}).*")
 
     # 2. Subject-wise 5-fold CV
     cv_pt = [r for r in rows if r.get("run_id", "").startswith("cv5_pt_f")]
@@ -181,7 +196,7 @@ def build_table_transfer_extensions(store: R.Store):
         for name, grp in [("Scratch (5-fold CV)", cv_sc), ("Pre-trained (5-fold CV)", cv_pt)]:
             out.append(
                 f"| {name} | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
-                f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['accuracy'] for r in grp], digits=2, pct=True)} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
                 f"{_fmt_ms([r['trial_t05_n2']['sensitivity'] for r in grp])} | "
                 f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in grp])} |"
             )
@@ -194,6 +209,9 @@ def build_table_transfer_extensions(store: R.Store):
         out.append("|---|---:|---:|---:|---:|")
         for rec in C.RECIPES if hasattr(C, "RECIPES") else ["full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"]:
             grp = [r for r in rec_rows if r.get("recipe") == rec]
+            if rec == "full":   # identical to the main pre-trained transfer runs: reuse them (matched seeds)
+                rec_seeds = {r["seed"] for r in rec_rows}
+                grp = [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s") and r["seed"] in rec_seeds]
             if grp:
                 out.append(
                     f"| `{rec}` | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
@@ -231,7 +249,7 @@ def build_table_quantization(store: R.Store):
         out.append("| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
         out.append("|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|")
         for r in onnx_rows:
-            name = r.get("variant") or f"QAT ({r.get('qat_scope')})"
+            name = r.get("variant") or f"QAT ({r.get('qat_scope')}, seed {r.get('seed')})"
             nat = "Yes (FP32 GRU)" if r.get("has_native_gru") or r.get("qat_scope") == "cnn_only" else "No (Quantized)"
             out.append(
                 f"| {name} | {r.get('file_kb', 0):.1f} | {r.get('int8_weight_share', 0):.1%} | {nat} | "
@@ -296,8 +314,8 @@ def build_table_pi_benchmark(store: R.Store):
 def build_table_baselines_and_hardware(store: R.Store):
     rows = store.rows()
     out = ["### Table V — Architectural Baselines, Component Ablations, Size Scaling & Analytical Hardware Profile"]
-    out.append("| Model / Ablation | Params | MACs | FP32 / INT8 Wt (KB) | Peak Act SRAM FP32/INT8 (KB) | Bytes Moved FP32/INT8 (KB) | STM32F407 168MHz Opt/Real (ms) | Window F1 | Window AUPRC | Trial F1 (n=2) |")
-    out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    out.append("| Model / Ablation | Params | MACs | FP32 / INT8 Wt (KB) | Peak Act SRAM FP32/INT8 (KB) | Bytes Moved FP32/INT8 (KB) | STM32F407 168MHz Opt/Real (ms) | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Acc (n=2) |")
+    out.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
 
     specs = [
         ("FallNet (Full, Proposed)", "fallnet", "sisfall_sc_hn_s"),
@@ -317,12 +335,13 @@ def build_table_baselines_and_hardware(store: R.Store):
         wf1 = _fmt_ms([r["win_t05"]["f1"] for r in grp]) if grp else "*(ref only)*"
         wau = _fmt_ms([r["auprc"] for r in grp]) if grp else "—"
         tf1 = _fmt_ms([r["trial_t05_n2"]["f1"] for r in grp]) if grp else "—"
+        tac = _fmt_ms([r["trial_t05_n2"]["accuracy"] for r in grp], digits=2, pct=True) if grp else "—"
         out.append(
             f"| {label} | {hp['params']:,} | {hp['macs']['total']:,} | "
             f"{hp['fp32_weight_kb']:.1f} / {hp['int8_ideal_weight_kb']:.1f} | "
             f"{hp['peak_activation_kb_fp32']:.1f} / {hp['peak_activation_kb_int8']:.1f} | "
             f"{hp['bytes_moved_kb_fp32']:.1f} / {hp['bytes_moved_kb_int8']:.1f} | "
-            f"{f4['optimistic_ms']:.2f} / {f4['realistic_ms']:.2f} | {wf1} | {wau} | {tf1} |"
+            f"{f4['optimistic_ms']:.2f} / {f4['realistic_ms']:.2f} | {wf1} | {wau} | {tf1} | {tac} |"
         )
 
     for cl_label, cl_prefix in [
@@ -335,7 +354,8 @@ def build_table_baselines_and_hardware(store: R.Store):
                 f"| {cl_label} | — | — | — | — | — | — | "
                 f"{_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
                 f"{_fmt_ms([r['auprc'] for r in grp])} | "
-                f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} |"
+                f"{_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                f"{_fmt_ms([r['trial_t05_n2']['accuracy'] for r in grp], digits=2, pct=True)} |"
             )
     return "\n".join(out)
 
@@ -390,8 +410,8 @@ def build_table_kfall_and_diagnostics(store: R.Store):
     zs_rows = [r for r in rows if r.get("kind") == "zero_shot"]
     if kf_sc or kf2sf or zs_rows:
         out.append("\n#### 1. KFall In-Domain & Waist-to-Waist Control-Source Transfer (KFall → SisFall)")
-        out.append("| Experiment | Seeds | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
-        out.append("|---|---:|---:|---:|---:|---:|---:|")
+        out.append("| Experiment | Seeds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
         for label, grp in [
             ("KFall In-Domain (Scratch)", kf_sc),
             ("SisFall Fine-Tuned from KFall (Waist Control Source)", kf2sf),
@@ -400,7 +420,7 @@ def build_table_kfall_and_diagnostics(store: R.Store):
             if grp:
                 out.append(
                     f"| {label} | {len(grp)} | {_fmt_ms([r['win_t05']['f1'] for r in grp])} | "
-                    f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
+                    f"{_fmt_ms([r['auprc'] for r in grp])} | {_fmt_ms([r['trial_t05_n2']['accuracy'] for r in grp], digits=2, pct=True)} | {_fmt_ms([r['trial_t05_n2']['f1'] for r in grp])} | "
                     f"{_fmt_ms([r['trial_t05_n2']['sensitivity'] for r in grp])} | "
                     f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in grp])} |"
                 )
@@ -412,10 +432,12 @@ def build_table_kfall_and_diagnostics(store: R.Store):
         cohorts = E.per_cohort_metrics(tt)
         if cohorts:
             out.append("\n#### 2. SisFall Demographic Cohort Performance (Young `SA` vs Elderly `SE`, Trial n=2)")
-            out.append("| Cohort | Accuracy | F1 | Sensitivity | Specificity | Precision |")
-            out.append("|---|---:|---:|---:|---:|---:|")
+            out.append("*SisFall elderly participants performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity is reported for them.*")
+            out.append("| Cohort | Trials (falls) | Accuracy | F1 | Sensitivity | Specificity | Precision |")
+            out.append("|---|---:|---:|---:|---:|---:|---:|")
+            _f = lambda v: "n/a" if v != v else f"{v:.4f}"
             for cname, cm in cohorts.items():
-                out.append(f"| {cname.capitalize()} | {cm['accuracy']:.2%} | {cm['f1']:.4f} | {cm['sensitivity']:.4f} | {cm['specificity']:.4f} | {cm['precision']:.4f} |")
+                out.append(f"| {cname.capitalize()} | {cm['n_trials']} ({cm['n_fall_trials']}) | {cm['accuracy']:.2%} | {_f(cm['f1'])} | {_f(cm['sensitivity'])} | {cm['specificity']:.4f} | {_f(cm['precision'])} |")
 
         fp_df = E.per_activity_false_positive_rate(tt)
         fp_nonzero = fp_df[fp_df["fp"] > 0]
@@ -503,6 +525,39 @@ def export_markdown_tables_to_csv(md_text: str, out_dir: str):
                 df.to_csv(csv_path, index=False, encoding="utf-8")
 
 
+# ------------------------------------------------------------------ Table VIII: comparison with Duan et al.
+DUAN = dict(name="CNN-LSTM (Duan et al.)", device="ESP32-S3", size_kb=96.9, latency_ms=113.6,
+            acc_kfall=99.3, acc_sisfall=98.3)
+
+
+def build_table_duan_comparison(store: R.Store):
+    rows = store.rows()
+    out = ["### Table VIII — Comparison with the Published CNN-LSTM of Duan et al. (ESP32-S3)"]
+    out.append("*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) of this work, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*")
+    out.append("| Model | Target MCU | Model size (KB) | Latency (ms) | KFall Acc (%) | SisFall Acc (%) |")
+    out.append("|---|---|---:|---:|---:|---:|")
+    out.append(f"| {DUAN['name']} (reported) | {DUAN['device']} | {DUAN['size_kb']} | {DUAN['latency_ms']} | "
+               f"{DUAN['acc_kfall']} | {DUAN['acc_sisfall']} |")
+
+    def acc(prefix):
+        g = [r for r in rows if r.get("run_id", "").startswith(prefix)]
+        return _fmt_ms([r["trial_t05_n2"]["accuracy"] for r in g], digits=2, pct=True) if g else "—", len(g)
+
+    hp = M.hardware_profile(M.build_model("fallnet"))
+    stm = hp["mcu_projections"]["STM32F407 (Cortex-M4)"]
+    kf, nk = acc("kfall_sc_hn_s")
+    sf, ns = acc("sisfall_sc_hn_s")
+    sfp, nsp = acc("sisfall_pt_hn_s")
+    cl, ncl = acc("sisfall_cnn_lstm_s")
+    i8 = [r for r in rows if r.get("kind") == "onnx" and r.get("variant", "").startswith("Legacy INT8 Static")]
+    i8kb = f"{i8[0]['file_kb']:.1f} (ONNX INT8) / {hp['int8_ideal_weight_kb']:.1f} (weights)" if i8 else f"{hp['int8_ideal_weight_kb']:.1f} (weights)"
+    lat = f"{stm['realistic_ms']:.1f} (STM32F407 proj.)"
+    out.append(f"| FallNet, scratch ({ns} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | {kf} (n={nk}) | {sf} |")
+    out.append(f"| FallNet, UniMiB pre-trained ({nsp} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfp} |")
+    out.append(f"| CNN-BiLSTM re-implemented, same protocol ({ncl} seeds) | — | — | — | — | {cl} |")
+    return "\n".join(out)
+
+
 def build_all_markdown(store: R.Store) -> str:
     sections = [
         "# Generated Manuscript & Supplementary Tables (Single-Source Report)\n",
@@ -513,6 +568,7 @@ def build_all_markdown(store: R.Store) -> str:
         build_table_baselines_and_hardware(store),
         build_table_consecutive(store),
         build_table_kfall_and_diagnostics(store),
+        build_table_duan_comparison(store),
     ]
     return "\n\n---\n\n".join(sections) + "\n"
 

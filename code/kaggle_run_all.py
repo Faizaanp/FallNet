@@ -36,6 +36,76 @@ from fallnet import train as T
 from experiments import make_tables
 
 
+STAGES = ("pretrain", "transfer", "baselines_ablations", "kfall", "quant_qat_robustness", "tables")
+
+
+def _on(stage: str, name: str) -> bool:
+    """True when ``name`` is selected by ``stage`` ('all' or a comma-separated list of stage names)."""
+    parts = {p.strip() for p in stage.split(",")}
+    return "all" in parts or name in parts
+
+
+def _stream(proc, tag):
+    import threading
+
+    def pump():
+        for line in iter(proc.stdout.readline, ""):
+            print(f"[{tag}] {line.rstrip()}", flush=True)
+    th = threading.Thread(target=pump, daemon=True)
+    th.start()
+    return th
+
+
+def run_parallel(n_seeds: int = 10, n_ablation_seeds: int = 5):
+    """Use both Kaggle T4 GPUs: two independent worker processes + a final consolidation phase.
+
+    Worker A (GPU 0): UniMiB pre-training + all SisFall transfer experiments (Stages 1, 2A-2E).
+    Worker B (GPU 1): baselines, component ablations, size scaling and KFall (Stages 3A-3C, 4).
+    Then (GPU 0): zero-shot evaluation, ONNX/QAT/robustness (Stages 4 zero-shot, 5) and the tables.
+    Everything is idempotent/resumable, so a crashed worker is simply re-run once.
+    """
+    import subprocess
+    out_dir = C.OUT_DIR
+    os.makedirs(out_dir, exist_ok=True)
+    t0 = time.time()
+    print("\n[Parallel] Preparing shared data caches (SisFall, UniMiB, KFall) once...", flush=True)
+    D.load_sisfall(root=C.SISFALL_ROOT, cache=os.path.join(out_dir, "sisfall_windows.npz"))
+    R.load_unimib_arrays(path=C.UNIMIB_PATH, cache=os.path.join(out_dir, "unimib_arrays.npz"))
+    if os.path.exists(C.KFALL_ROOT):
+        D.load_kfall(root=C.KFALL_ROOT, cache=os.path.join(out_dir, "kfall_windows.npz"))
+    n_gpu = torch.cuda.device_count()
+    print(f"[Parallel] caches ready after {(time.time() - t0) / 60:.1f} min; visible GPUs: {n_gpu}", flush=True)
+
+    here = os.path.abspath(os.path.dirname(__file__))
+    base_env = dict(os.environ, PYTHONUNBUFFERED="1", FALLNET_OUT=out_dir,
+                    PYTHONPATH=os.pathsep.join([here, os.path.dirname(here), os.environ.get("PYTHONPATH", "")]))
+    jobs = [("A", "pretrain,transfer", "0"), ("B", "baselines_ablations,kfall", "1" if n_gpu > 1 else "0")]
+
+    def launch(tag, stages, gpu):
+        env = dict(base_env, CUDA_VISIBLE_DEVICES=gpu)
+        cmd = [sys.executable, "-u", os.path.join(here, "kaggle_run_all.py"), "--stage", stages,
+               "--seeds", str(n_seeds), "--ablation_seeds", str(n_ablation_seeds), "--out", out_dir]
+        for k, v in (("--sisfall", C.SISFALL_ROOT), ("--unimib", C.UNIMIB_PATH), ("--kfall", C.KFALL_ROOT)):
+            cmd += [k, v]
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        return p, _stream(p, tag)
+
+    running = {tag: (launch(tag, st, gpu), st, gpu) for tag, st, gpu in jobs}
+    for tag, ((p, th), st, gpu) in running.items():
+        rc = p.wait()
+        th.join(timeout=5)
+        print(f"[Parallel] worker {tag} ({st}) finished with rc={rc} at {(time.time() - t0) / 60:.1f} min", flush=True)
+        if rc != 0:
+            print(f"[Parallel] re-running worker {tag} once (resumable)...", flush=True)
+            p2, th2 = launch(tag, st, gpu)
+            print(f"[Parallel] retry of {tag} rc={p2.wait()}", flush=True)
+            th2.join(timeout=5)
+
+    print("\n[Parallel] Phase 2: zero-shot, quantization/QAT/robustness and tables...", flush=True)
+    run_pipeline(stage="kfall,quant_qat_robustness,tables", n_seeds=n_seeds, n_ablation_seeds=n_ablation_seeds)
+    print(f"\n[Parallel] ALL DONE in {(time.time() - t0) / 3600:.2f} h", flush=True)
+
+
 def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 3):
     t_start = time.time()
     if hasattr(sys.stdout, "reconfigure"):
@@ -84,13 +154,13 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
               f"Peak SRAM FP32/INT8: {hp['peak_activation_kb_fp32']:.1f}/{hp['peak_activation_kb_int8']:.1f} KB")
 
     seeds = C.SEEDS[:n_seeds]
-    six_seeds = C.SEEDS[:min(6, n_seeds)]
+    six_seeds = seeds   # readout ablation and baselines now use the full seed budget
     ab_seeds = C.SEEDS[:n_ablation_seeds]
 
     # ------------------------------------------------------------------ Stage 1: Pretrain
     pretrain_hn = {s: f"src_fallnet_hn_own_s{s}" for s in seeds}
     pretrain_last = {s: f"src_fallnet_last_own_s{s}" for s in six_seeds}
-    if stage in ("all", "pretrain"):
+    if _on(stage, "pretrain"):
         print(f"\n[Stage 1] Pre-training on UniMiB SHAR (17-class): {len(seeds)} seeds (hn) + {len(six_seeds)} seeds (legacy last)...")
         for s in seeds:
             pretrain_hn[s] = R.pretrain_source(store, uni_data, seed=s, readout="hn", model_name="fallnet", device=device)
@@ -98,15 +168,15 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
             pretrain_last[s] = R.pretrain_source(store, uni_data, seed=s, readout="last", model_name="fallnet", device=device)
 
     # ------------------------------------------------------------------ Stage 2: Transfer Redesign
-    if stage in ("all", "transfer"):
+    if _on(stage, "transfer"):
         print(f"\n[Stage 2A] SisFall Transfer Learning Ablation ({len(seeds)} seeds, readout='hn')...")
         for s in seeds:
             R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_pt_hn_s{s}", seed=s,
                            model_name="fallnet", readout="hn", source=pretrain_hn[s], recipe="full",
-                           save_model=(s < 3), device=device)
+                           save_model=(s < max(3, n_ablation_seeds)), device=device)
             R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_sc_hn_s{s}", seed=s,
                            model_name="fallnet", readout="hn", source=None, recipe="full",
-                           save_model=(s < 3), device=device)
+                           save_model=(s < max(3, n_ablation_seeds)), device=device)
 
         print(f"\n[Stage 2B] BiGRU Readout Comparison ({len(six_seeds)} seeds, legacy readout='last')...")
         for s in six_seeds:
@@ -128,7 +198,7 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
                            tags={"cv_fold": fi}, device=device)
 
         print(f"\n[Stage 2D] Fine-Tuning Recipe Sweep ({len(ab_seeds)} seeds x 5 recipes)...")
-        for rec in ("full", "freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"):
+        for rec in ("freeze10", "frozen_cnn", "linear_probe", "lowlr_backbone"):   # "full" == main pre-trained runs (reused in tables)
             for s in ab_seeds:
                 R.finetune_run(store, sf_data, sisfall_split, run_id=f"recipe_{rec}_s{s}", seed=s,
                                model_name="fallnet", readout="hn", source=pretrain_hn[s], recipe=rec,
@@ -146,7 +216,7 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
                                frac=frac, device=device)
 
     # ------------------------------------------------------------------ Stage 3: Baselines & Ablations
-    if stage in ("all", "baselines_ablations"):
+    if _on(stage, "baselines_ablations"):
         print(f"\n[Stage 3A] Architectural Baselines ({len(six_seeds)} seeds: BaselineCNN, CNN-BiLSTM, RF, Threshold)...")
         R.classical_run(store, sf_data, sisfall_split, run_id="classical_threshold_s0", seed=0, kind="threshold")
         for s in six_seeds:
@@ -160,26 +230,26 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
 
         print(f"\n[Stage 3B] Component Ablations ({len(ab_seeds)} seeds: w/o SE, w/o BiGRU, Standard-Conv)...")
         for ab_name in ("fallnet_no_se", "fallnet_no_gru", "fallnet_std_conv"):
-            for s in ab_seeds:
+            for s in seeds:
                 R.finetune_run(store, sf_data, sisfall_split, run_id=f"ablation_{ab_name}_s{s}", seed=s,
                                model_name=ab_name, readout="hn", source=None, recipe="full",
                                device=device)
 
         print(f"\n[Stage 3C] Model Size Scaling Study ({len(ab_seeds)} seeds: FallNet-XS ~5.2K, FallNet-S ~10.7K)...")
         for scale in ("fallnet_XS", "fallnet_S"):
-            for s in ab_seeds:
+            for s in seeds:
                 R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_scale_{scale}_s{s}", seed=s,
                                model_name=scale, readout="hn", source=None, recipe="full",
                                save_model=(s == 0), device=device)
 
     # ------------------------------------------------------------------ Stage 4: KFall & Cross-Dataset
-    if stage in ("all", "kfall"):
+    if _on(stage, "kfall"):
         if os.path.exists(C.KFALL_ROOT):
             print("\n[Stage 4] KFall In-Domain, Waist-to-Waist Transfer (KFall → SisFall) & Zero-Shot...")
             kfall_cache = os.path.join(out_dir, "kfall_windows.npz")
             kfall_data = D.load_kfall(root=C.KFALL_ROOT, cache=kfall_cache)
             kf_split = D.kfall_subject_split(kfall_data, seed=0)
-            for s in ab_seeds:
+            for s in seeds:
                 R.finetune_run(store, kfall_data, kf_split, run_id=f"kfall_sc_hn_s{s}", seed=s,
                                model_name="fallnet", readout="hn", source=None, recipe="full",
                                save_model=True, device=device)
@@ -187,17 +257,18 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
                 R.finetune_run(store, sf_data, sisfall_split, run_id=f"sisfall_from_kfall_s{s}", seed=s,
                                model_name="fallnet", readout="hn", source=f"kfall_sc_hn_s{s}",
                                recipe="full", device=device)
-            if os.path.exists(store.ckpt_path("sisfall_pt_hn_s0")):
-                R.zero_shot_run(store, kfall_data, kf_split, "sisfall_pt_hn_s0",
-                                run_id="zs_sisfall_to_kfall_s0", seed=0)
-            if os.path.exists(store.ckpt_path("kfall_sc_hn_s0")):
-                R.zero_shot_run(store, sf_data, sisfall_split, "kfall_sc_hn_s0",
-                                run_id="zs_kfall_to_sisfall_s0", seed=0)
+            for s in ab_seeds:
+                if os.path.exists(store.ckpt_path(f"sisfall_pt_hn_s{s}")):
+                    R.zero_shot_run(store, kfall_data, kf_split, f"sisfall_pt_hn_s{s}",
+                                    run_id=f"zs_sisfall_to_kfall_s{s}", seed=s)
+                if os.path.exists(store.ckpt_path(f"kfall_sc_hn_s{s}")):
+                    R.zero_shot_run(store, sf_data, sisfall_split, f"kfall_sc_hn_s{s}",
+                                    run_id=f"zs_kfall_to_sisfall_s{s}", seed=s)
         else:
             print(f"\n[Stage 4] Skipping KFall (path {C.KFALL_ROOT} not attached).")
 
     # ------------------------------------------------------------------ Stage 5: Quantization, QAT & Robustness
-    if stage in ("all", "quant_qat_robustness"):
+    if _on(stage, "quant_qat_robustness"):
         print("\n[Stage 5A] Exporting & Auditing ONNX Variants (True Manual-GRU vs Legacy GRU)...")
         pi_dir = os.path.join(out_dir, "to_put_on_pi")
         os.makedirs(pi_dir, exist_ok=True)
@@ -275,9 +346,24 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
         with open(os.path.join(out_dir, "layer_sensitivity.json"), "w") as f:
             json.dump(sens, f, indent=2)
 
-        print("\n[Stage 5D] Sensor Noise & 3D Axis Rotation Robustness Sweep...")
-        R.robustness_sweep(
-            store, base_ckpt_name, sf_data, sisfall_split, os.path.join(out_dir, "robustness.json"))
+        print("\n[Stage 5D] Sensor Noise & 3D Axis Rotation Robustness Sweep (mean over seeds)...")
+        rob_list = []
+        for s in ab_seeds:
+            ck_s = f"sisfall_pt_hn_s{s}"
+            if os.path.exists(store.ckpt_path(ck_s)):
+                rob_list.append(R.robustness_sweep(
+                    store, ck_s, sf_data, sisfall_split, os.path.join(out_dir, f"robustness_s{s}.json")))
+        if rob_list:
+            agg = {"n_seeds": len(rob_list)}
+            for sweep in ("noise_sweep", "rotation_sweep"):
+                agg[sweep] = {}
+                for lvl in rob_list[0][sweep]:
+                    agg[sweep][lvl] = {
+                        grp: {k: float(np.mean([r[sweep][lvl][grp][k] for r in rob_list]))
+                              for k in rob_list[0][sweep][lvl][grp]}
+                        for grp in ("window", "trial_n2")}
+            with open(os.path.join(out_dir, "robustness.json"), "w") as f:
+                json.dump(agg, f, indent=2)
 
         # Save test data + host reference logits for Pi-vs-Host verification
         np.save(os.path.join(pi_dir, "X_test_sisfall.npy"), Xte_norm)
@@ -291,7 +377,7 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
             shutil.copy2(src_pi, os.path.join(pi_dir, "pi_benchmark.py"))
 
     # ------------------------------------------------------------------ Stage 6: Tables & Plots
-    if stage in ("all", "tables"):
+    if _on(stage, "tables"):
         print("\n[Stage 6] Generating Manuscript Tables & Figures...")
         md_out = os.path.join(out_dir, "generated_tables.md")
         md = make_tables.build_all_markdown(store)
@@ -307,10 +393,11 @@ def run_pipeline(stage: str = "all", n_seeds: int = 10, n_ablation_seeds: int = 
 def main():
     parser = argparse.ArgumentParser(description="FallNet Master Kaggle Pipeline")
     parser.add_argument("--stage", default="all",
-                        choices=["all", "pretrain", "transfer", "baselines_ablations",
-                                 "kfall", "quant_qat_robustness", "tables"])
+                        help="all | comma-separated subset of: " + ", ".join(STAGES))
+    parser.add_argument("--parallel", action="store_true",
+                        help="Run both GPUs concurrently (worker A: pretrain+transfer, worker B: baselines+kfall)")
     parser.add_argument("--seeds", type=int, default=10, help="Number of primary transfer seeds")
-    parser.add_argument("--ablation_seeds", type=int, default=3, help="Number of ablation seeds")
+    parser.add_argument("--ablation_seeds", type=int, default=5, help="Number of ablation seeds")
     parser.add_argument("--sisfall", default=None, help="Optional SisFall dataset root directory")
     parser.add_argument("--unimib", default=None, help="Optional UniMiB SHAR dataset directory")
     parser.add_argument("--kfall", default=None, help="Optional KFall dataset directory")
@@ -326,7 +413,10 @@ def main():
     if args.out:
         C.OUT_DIR = args.out
 
-    run_pipeline(stage=args.stage, n_seeds=args.seeds, n_ablation_seeds=args.ablation_seeds)
+    if args.parallel:
+        run_parallel(n_seeds=args.seeds, n_ablation_seeds=args.ablation_seeds)
+    else:
+        run_pipeline(stage=args.stage, n_seeds=args.seeds, n_ablation_seeds=args.ablation_seeds)
 
 
 if __name__ == "__main__":

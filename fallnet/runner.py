@@ -34,8 +34,13 @@ class Store:
     def done(self, rid): return os.path.exists(self.run_path(rid))
 
     def append(self, row):
-        with open(self.summary, "a", encoding="utf-8") as f:
-            f.write(json.dumps(row, default=float) + "\n")
+        # single O_APPEND write -> safe when several worker processes share one summary file
+        data = (json.dumps(row, default=float) + "\n").encode("utf-8")
+        fd = os.open(self.summary, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
 
     def rows(self):
         if not os.path.exists(self.summary):
@@ -167,7 +172,9 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
     hist, state, best_ep, best = T.train_model(
         model, Xtr, tr.y, Xva, va.y, task="binary", epochs=cfg["epochs"], lr=cfg["lr"],
         patience=cfg["patience"], batch_size=cfg["batch_size"], weight_decay=cfg["weight_decay"],
-        recipe=recipe, seed=seed, device=device, verbose=verbose)
+        recipe=recipe, seed=seed, device=device, verbose=verbose,
+        ema_decay=cfg.get("ema_decay", 0.0), rot_deg=cfg.get("rot_deg", 0.0),
+        focal_alpha=cfg.get("focal_alpha"), norm_stats=(mean, std))
     dev = next(model.parameters()).device
     p_val = T.sigmoid(T.predict_logits(model, Xva, dev)).ravel()
     p_te = T.sigmoid(T.predict_logits(model, Xte, dev)).ravel()
@@ -188,7 +195,7 @@ def finetune_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed:
 
 
 def qat_run(store: Store, sf: D.Windows, split: dict, base_ckpt_name: str, *, run_id: str,
-            seed: int, scope: str = "cnn_only", epochs: int = 30, lr: float = 1e-4,
+            seed: int, scope: str = "cnn_only", epochs: int | None = None, lr: float = 1e-4,
             save_onnx_dir: str | None = None, device=None, verbose=False):
     """Quantization-Aware Training starting from ``base_ckpt_name``.
 
@@ -198,6 +205,7 @@ def qat_run(store: Store, sf: D.Windows, split: dict, base_ckpt_name: str, *, ru
     if store.done(run_id):
         print(f"  [{run_id}] (cached from previous run)", flush=True)
         return None
+    epochs = C.QAT_EPOCHS if epochs is None else epochs
     T.set_seed(seed)
     tr = sf.select_subjects(split["train"])
     va = sf.select_subjects(split["val"])
@@ -279,8 +287,8 @@ def classical_run(store: Store, sf: D.Windows, split: dict, *, run_id: str, seed
                seconds=time.time() - t0, **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
-    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
-    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
+    print(f"  [{run_id}] classical {kind} | val-opt trial_F1={res.get('trial_topt_n2', {}).get('f1', 0.0):.4f} "
+          f"({row['seconds']:.1f}s)", flush=True)
     return row
 
 
@@ -304,8 +312,8 @@ def zero_shot_run(store: Store, target_sf: D.Windows, target_split: dict, source
                model=ck.get("model", "fallnet"), readout=ck.get("readout", "hn"), **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
-    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
-    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
+    print(f"  [{run_id}] zero-shot from {source_ckpt_name} | trial_F1@0.5(n=2)="
+          f"{res.get('trial_t05_n2', {}).get('f1', 0.0):.4f}", flush=True)
     return row
 
 
@@ -332,8 +340,8 @@ def onnx_eval_run(store: Store, onnx_path: str, sf: D.Windows, split: dict,
                audit=aud, **res)
     _save_run_npz(store, run_id, p_val, p_te, va, te)
     store.append(row)
-    trial_f1 = res.get("trial_topt_n2", {}).get("f1", 0.0)
-    print(f"  [{run_id}] ep={best_ep}/{hist['epochs_run']} | val_auprc={best:.4f} | trial_F1={trial_f1:.4f} ({hist['seconds']:.1f}s)", flush=True)
+    print(f"  [{run_id}] onnx '{variant_name}' | trial_F1@0.5(n=2)="
+          f"{res.get('trial_t05_n2', {}).get('f1', 0.0):.4f}", flush=True)
     return row
 
 

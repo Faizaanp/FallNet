@@ -119,11 +119,19 @@ def per_activity_false_positive_rate(tt: pd.DataFrame):
 
 
 def per_cohort_metrics(tt: pd.DataFrame):
+    """Trial metrics per cohort. SisFall elderly (SE) participants performed ADLs only (no falls), so
+    sensitivity / F1 / precision are undefined for them and reported as NaN with the trial counts."""
     out = {}
     for prefix, name in (("SA", "young"), ("SE", "elderly")):
         sub = tt[tt["subject"].str.startswith(prefix)]
         if len(sub):
-            out[name] = trial_metrics(sub)
+            m = trial_metrics(sub)
+            n_fall = int((sub["y_true"] == 1).sum())
+            if n_fall == 0:
+                for k in ("f1", "sensitivity", "precision"):
+                    m[k] = float("nan")
+            m["n_trials"], m["n_fall_trials"] = int(len(sub)), n_fall
+            out[name] = m
     return out
 
 

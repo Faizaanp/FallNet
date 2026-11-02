@@ -96,9 +96,39 @@ def _make_optimizer(model, lr, wd, backbone_lr_mult):
     return torch.optim.AdamW(groups, weight_decay=wd)
 
 
+def _rotate_acc_batch(xb, mean_t, std_t, max_deg):
+    """Random small 3D rotation of the accelerometer axes (sensor-placement augmentation).
+
+    ``xb`` is a normalised (B, L, 4) batch [x, y, z, |a|]. The batch is de-normalised, the three
+    axes are rotated by a per-sample Rodrigues rotation (random axis, angle ~ U[0, max_deg]);
+    the magnitude channel is rotation invariant and is left untouched; then re-normalised.
+    """
+    B = xb.shape[0]
+    raw = xb * (std_t + 1e-8) + mean_t
+    v = raw[:, :, :3]
+    k = torch.randn(B, 1, 3, device=xb.device)
+    k = k / k.norm(dim=2, keepdim=True).clamp(min=1e-8)
+    th = torch.empty(B, 1, 1, device=xb.device).uniform_(0.0, max_deg) * (3.141592653589793 / 180.0)
+    cos, sin = torch.cos(th), torch.sin(th)
+    v_rot = v * cos + torch.cross(k.expand_as(v), v, dim=2) * sin + k * (v * k).sum(2, keepdim=True) * (1 - cos)
+    raw = torch.cat([v_rot, raw[:, :, 3:]], dim=2)
+    return (raw - mean_t) / (std_t + 1e-8)
+
+
+def _ema_update(ema_model, model, decay):
+    with torch.no_grad():
+        msd = model.state_dict()
+        for k, v in ema_model.state_dict().items():
+            if v.dtype.is_floating_point and not k.endswith(("running_mean", "running_var")):
+                v.mul_(decay).add_(msd[k].detach(), alpha=1.0 - decay)
+            else:
+                v.copy_(msd[k])
+
+
 def train_model(model, Xtr, ytr, Xva, yva, task="binary", epochs=80, lr=5e-4, patience=25,
                 batch_size=64, weight_decay=1e-4, recipe="full", augment=True, seed=0,
-                device=None, verbose=True, log_every=10):
+                device=None, verbose=True, log_every=10, ema_decay=0.0, rot_deg=0.0,
+                norm_stats=None, focal_alpha=None):
     """Train on GPU-resident tensors.
 
     Checkpoint rule (single rule everywhere): best validation AUPRC for binary tasks,
@@ -111,7 +141,14 @@ def train_model(model, Xtr, ytr, Xva, yva, task="binary", epochs=80, lr=5e-4, pa
     g = torch.Generator(device="cpu").manual_seed(seed)
     Xtr_t = torch.as_tensor(Xtr, dtype=torch.float32, device=device)
     ytr_t = torch.as_tensor(ytr, dtype=torch.float32 if task == "binary" else torch.long, device=device)
-    crit = FocalLoss().to(device) if task == "binary" else nn.CrossEntropyLoss()
+    crit = (FocalLoss(alpha=focal_alpha if focal_alpha is not None else C.FOCAL_ALPHA).to(device)
+            if task == "binary" else nn.CrossEntropyLoss())
+    ema_model = copy.deepcopy(model).to(device) if ema_decay > 0 else None
+    if rot_deg > 0 and norm_stats is not None and task == "binary":
+        mean_t = torch.as_tensor(norm_stats[0], dtype=torch.float32, device=device).reshape(1, 1, -1)
+        std_t = torch.as_tensor(norm_stats[1], dtype=torch.float32, device=device).reshape(1, 1, -1)
+    else:
+        rot_deg = 0.0
 
     frozen_names = _set_frozen(model, rec["frozen"]) if rec["freeze_epochs"] > 0 else _set_frozen(model, "none")
     opt = _make_optimizer(model, lr, weight_decay, rec["backbone_lr_mult"])
@@ -137,15 +174,20 @@ def train_model(model, Xtr, ytr, Xva, yva, task="binary", epochs=80, lr=5e-4, pa
                 if augment:
                     xb = xb + torch.randn_like(xb) * 0.02
                     xb = xb * torch.empty(xb.shape[0], 1, 1, device=device).uniform_(0.9, 1.1)
+                    if rot_deg > 0:
+                        xb = _rotate_acc_batch(xb, mean_t, std_t, rot_deg)
             opt.zero_grad(set_to_none=True)
             loss = crit(model(xb), yb)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
+            if ema_model is not None:
+                _ema_update(ema_model, model, ema_decay)
             tl += loss.item(); nb += 1
         sched.step()
 
-        logits = predict_logits(model, Xva, device)
+        eval_model = ema_model if ema_model is not None else model
+        logits = predict_logits(eval_model, Xva, device)
         yv = np.asarray(yva)
         if task == "binary":
             probs = sigmoid(logits).ravel()
@@ -168,7 +210,7 @@ def train_model(model, Xtr, ytr, Xva, yva, task="binary", epochs=80, lr=5e-4, pa
             hist[k].append(float(v))
         if metric > best:
             best, best_ep, bad = metric, ep, 0
-            best_state = copy.deepcopy(model.state_dict())
+            best_state = copy.deepcopy(eval_model.state_dict())
         else:
             bad += 1
         if verbose and (ep % log_every == 0 or ep == 1):

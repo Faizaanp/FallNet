@@ -80,6 +80,8 @@ results/ckpt/
 results/figures/
 results/onnx/
 results/tables_and_figures/
+results_local/
+results.zip
 
 # ── ONNX / TFLite model files (reproducible) ──
 *.onnx

@@ -77,8 +77,20 @@ ALL_SISFALL_SUBJECTS = ([f"SA{i:02d}" for i in range(1, 24)] + [f"SE{i:02d}" for
 
 # ---- training defaults -----------------------------------------------------
 SEEDS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]   # >= 10 seeds (reviewer B1)
-PRETRAIN = dict(epochs=100, lr=1e-3, patience=25, batch_size=64, weight_decay=1e-4)
-FINETUNE = dict(epochs=80, lr=5e-4, patience=25, batch_size=64, weight_decay=1e-4)
+# FALLNET_EPOCH_SCALE < 1 shrinks every schedule (used only by the smoke test of the pipeline).
+_ES = float(os.environ.get("FALLNET_EPOCH_SCALE", "1"))
+def _ep(n): return max(1, int(round(n * _ES)))
+
+PRETRAIN = dict(epochs=_ep(100), lr=1e-3, patience=_ep(25), batch_size=64, weight_decay=1e-4)
+# Training recipe shared by *every* model (FallNet and all baselines) so that comparisons stay fair:
+#   ema_decay  : exponential moving average of the weights (used for validation / checkpointing)
+#   rot_deg    : max random 3-D rotation of the accelerometer axes (sensor-placement augmentation)
+#   focal_alpha: positive-class weight of the focal loss
+FINETUNE = dict(epochs=_ep(80), lr=5e-4, patience=_ep(25), batch_size=64, weight_decay=1e-4,
+                ema_decay=float(os.environ.get("FALLNET_EMA", "0.0")),
+                rot_deg=float(os.environ.get("FALLNET_ROT_DEG", "0.0")),
+                focal_alpha=float(os.environ.get("FALLNET_FOCAL_ALPHA", "0.25")))
+QAT_EPOCHS = _ep(30)
 FOCAL_ALPHA, FOCAL_GAMMA = 0.25, 2.0
 
 # Checkpoint rule (one rule, used everywhere): best validation AUPRC (threshold-free).
