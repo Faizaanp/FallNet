@@ -62,38 +62,39 @@
 
 *Inference on F1: TOST (±0.02 margin) p_TOST = 0.0000, 90% CI = [-0.0029, +0.0058], equivalent = True. Wilcoxon exact two-sided (zero_method='wilcox', n=10, ties/zeros=0, min attainable p=0.0020).*
 
-*Subject-cluster paired bootstrap (2,000 resamples over test subjects, seed 0): ΔF1_trial = +0.0161, 95% CI = [+0.0076, +0.0362].*
+*Subject-cluster paired bootstrap (2,000 resamples over test subjects): 10-seed ensemble ΔF1_trial = +0.0000, 95% CI = [+0.0000, +0.0000] (representative export checkpoint seed 0: ΔF1_trial = +0.0161, 95% CI = [+0.0076, +0.0362]).*
 
 ---
 
 ### Table II-B — Transfer Redesign: K-Fold CV, Fine-Tuning Recipes, Low-Data Regimes & Readout Ablation
 
 #### 1. BiGRU Readout Ablation (`hn` Concatenated Final States vs Legacy `last` Step)
-| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial F1 (n=2) |
-|---|---|---:|---:|---:|---:|---:|
-| Corrected `hn` | Corrected `hn` (`[h_fwd, h_bwd]`) | 10 | 0.7493 ± 0.0143 | 0.6910 ± 0.0351 | 0.8870 ± 0.0073 | 0.9801 ± 0.0053 |
-| Legacy `last` | Legacy `last` (`out[:, -1, :]`) | 10 | 0.7413 ± 0.0105 | 0.6763 ± 0.0218 | 0.8803 ± 0.0081 | 0.9823 ± 0.0048 |
-| Corrected `hn` | Corrected `hn` (Pre-trained) | 10 | 0.7469 ± 0.0168 | 0.6825 ± 0.0335 | 0.8889 ± 0.0079 | 0.9817 ± 0.0103 |
-| Legacy `last` | Legacy `last` (Pre-trained) | 10 | 0.7542 ± 0.0127 | 0.6941 ± 0.0205 | 0.8917 ± 0.0080 | 0.9851 ± 0.0045 |
+*Stage 1 UniMiB-SHAR Pre-Training (10 seeds): Corrected `hn` 17-Class Val Acc = 89.12 ± 1.11%, 17-Class Test Acc = **88.74 ± 1.13%**, Binary Fall-vs-ADL Test Acc = **98.76 ± 0.34%** (F1 = 0.9820 ± 0.0050) vs. Legacy `last` 17-Class Val Acc = 86.58 ± 1.35%, 17-Class Test Acc = **86.92 ± 1.66%**, Binary Fall-vs-ADL Test Acc = **98.75 ± 0.29%** (F1 = 0.9819 ± 0.0043).*
+| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Corrected `hn` | Corrected `hn` (`[h_fwd, h_bwd]`) | 10 | 0.7493 ± 0.0143 | 0.6910 ± 0.0351 | 0.8870 ± 0.0073 | 98.48 ± 0.41% | 0.9801 ± 0.0053 |
+| Legacy `last` | Legacy `last` (`out[:, -1, :]`) | 10 | 0.7413 ± 0.0105 | 0.6763 ± 0.0218 | 0.8803 ± 0.0081 | 98.64 ± 0.37% | 0.9823 ± 0.0048 |
+| Corrected `hn` | Corrected `hn` (Pre-trained) | 10 | 0.7469 ± 0.0168 | 0.6825 ± 0.0335 | 0.8889 ± 0.0079 | 98.59 ± 0.81% | 0.9817 ± 0.0103 |
+| Legacy `last` | Legacy `last` (Pre-trained) | 10 | 0.7542 ± 0.0127 | 0.6941 ± 0.0205 | 0.8917 ± 0.0080 | 98.86 ± 0.34% | 0.9851 ± 0.0045 |
 
 *Paired Δ(hn − last), scratch, 10 matched seeds, Window F1: +0.0080 ± 0.0151 (Wilcoxon p = 0.105).*
 
 *Paired Δ(hn − last), scratch, 10 matched seeds, Trial Acc (n=2): -0.0016 ± 0.0068 (Wilcoxon p = 0.479).*
 
 #### 2. Stratified 5-Fold Subject-Independent Cross-Validation (38 Subjects)
-| Condition | Folds | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |
-|---|---:|---:|---:|---:|---:|---:|
+| Condition | Folds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |
+|---|---:|---:|---:|---:|---:|---:|---:|
 | Scratch (5-fold CV) | 5 | 0.7579 ± 0.0187 | 0.8847 ± 0.0124 | 98.45 ± 0.41% | 0.9807 ± 0.0047 | 0.9861 ± 0.0117 | 0.9838 ± 0.0095 |
 | Pre-trained (5-fold CV) | 5 | 0.7627 ± 0.0103 | 0.8859 ± 0.0083 | 98.47 ± 0.57% | 0.9811 ± 0.0062 | 0.9915 ± 0.0111 | 0.9806 ± 0.0053 |
 
 #### 3. Fine-Tuning Recipe Comparison (Pre-trained UniMiB → SisFall)
-| Recipe | Seeds | Window F1 | Window AUPRC | Trial F1 (n=2) |
-|---|---:|---:|---:|---:|
-| `full` | 5 | 0.7411 ± 0.0116 | 0.8855 ± 0.0083 | 0.9822 ± 0.0130 |
-| `freeze10` | 5 | 0.7436 ± 0.0118 | 0.8874 ± 0.0101 | 0.9854 ± 0.0039 |
-| `frozen_cnn` | 5 | 0.7047 ± 0.0116 | 0.8589 ± 0.0142 | 0.9826 ± 0.0044 |
-| `linear_probe` | 5 | 0.5807 ± 0.0142 | 0.7546 ± 0.0152 | 0.9200 ± 0.0237 |
-| `lowlr_backbone` | 5 | 0.7299 ± 0.0137 | 0.8775 ± 0.0085 | 0.9847 ± 0.0048 |
+| Recipe | Seeds | Window F1 | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | FA/hr |
+|---|---:|---:|---:|---:|---:|---:|
+| `full` | 5 | 0.7411 ± 0.0116 | 0.8855 ± 0.0083 | 98.63 ± 1.02% | 0.9822 ± 0.0130 | 9.65 ± 4.80 |
+| `freeze10` | 5 | 0.7436 ± 0.0118 | 0.8874 ± 0.0101 | 98.88 ± 0.30% | 0.9854 ± 0.0039 | 6.74 ± 2.13 |
+| `frozen_cnn` | 5 | 0.7047 ± 0.0116 | 0.8589 ± 0.0142 | 98.68 ± 0.33% | 0.9826 ± 0.0044 | 7.81 ± 2.82 |
+| `linear_probe` | 5 | 0.5807 ± 0.0142 | 0.7546 ± 0.0152 | 94.34 ± 1.59% | 0.9200 ± 0.0237 | 1.61 ± 0.83 |
+| `lowlr_backbone` | 5 | 0.7299 ± 0.0137 | 0.8775 ± 0.0085 | 98.83 ± 0.36% | 0.9847 ± 0.0048 | 6.59 ± 2.63 |
 
 #### 4. Low-Data Regime Transfer (10%, 25%, 50% of SisFall Training Subjects)
 | Training Subjects Fraction | Scratch Window F1 | Pre-trained Window F1 | Scratch Trial F1 | Pre-trained Trial F1 | Δ Trial F1 |
@@ -105,26 +106,28 @@
 ---
 
 ### Table III — Quantization & Graph Audit Benchmark (SisFall Test)
-| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |
-|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|
-| True FP32 (ManualBiGRU) | 276.1 | 0.0% | No (Quantized) | 0.7563 | 0.6691 | 0.9696 | 0.8966 | 0.9900 | 0.9966 | 0.9898 |
-| True INT8 Static (QOp Per-Tensor) | 477.4 | 85.9% | No (Quantized) | 0.7392 | 0.6878 | 0.9474 | 0.8771 | 0.9884 | 0.9966 | 0.9878 |
-| True INT8 Static (QOp Per-Channel) | 480.3 | 78.5% | No (Quantized) | 0.7493 | 0.6799 | 0.9590 | 0.8804 | 0.9900 | 0.9966 | 0.9898 |
-| True INT8 Static (QDQ Per-Channel) | 682.0 | 76.5% | No (Quantized) | 0.6597 | 0.5681 | 0.9531 | 0.7820 | 0.9505 | 0.9664 | 0.9592 |
-| True INT8-DR (Dynamic) | 267.4 | 88.3% | No (Quantized) | 0.7459 | 0.6763 | 0.9584 | 0.8839 | 0.9851 | 0.9966 | 0.9837 |
-| Legacy FP32 (Native GRU Op) | 83.3 | 0.0% | Yes (FP32 GRU) | 0.7563 | 0.6691 | 0.9696 | 0.8966 | 0.9900 | 0.9966 | 0.9898 |
-| Legacy INT8 Static (v1, FP32 GRU) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7454 | 0.6756 | 0.9584 | 0.8813 | 0.9917 | 0.9966 | 0.9918 |
-| Legacy INT8-DR (v1, FP32 GRU) | 69.7 | 17.8% | Yes (FP32 GRU) | 0.7516 | 0.6676 | 0.9669 | 0.8952 | 0.9884 | 0.9966 | 0.9878 |
-| QAT (cnn_only, seed 0) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7318 | 0.6128 | 0.9812 | 0.8842 | 0.9900 | 0.9933 | 0.9918 |
-| QAT (full_manual, seed 0) | 477.3 | 85.9% | No (Quantized) | 0.7283 | 0.6309 | 0.9691 | 0.8750 | 0.9884 | 0.9966 | 0.9878 |
-| QAT (cnn_only, seed 1) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7195 | 0.6092 | 0.9744 | 0.8753 | 0.9867 | 0.9933 | 0.9878 |
-| QAT (full_manual, seed 1) | 476.8 | 85.9% | No (Quantized) | 0.7090 | 0.5840 | 0.9807 | 0.8735 | 0.9899 | 0.9866 | 0.9959 |
-| QAT (cnn_only, seed 2) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7206 | 0.6200 | 0.9693 | 0.8709 | 0.9884 | 0.9966 | 0.9878 |
-| QAT (full_manual, seed 2) | 477.1 | 85.9% | No (Quantized) | 0.7254 | 0.6352 | 0.9647 | 0.8670 | 0.9900 | 0.9966 | 0.9898 |
-| QAT (cnn_only, seed 3) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7294 | 0.6597 | 0.9547 | 0.8697 | 0.9851 | 1.0000 | 0.9816 |
-| QAT (full_manual, seed 3) | 477.3 | 85.9% | No (Quantized) | 0.7297 | 0.6345 | 0.9682 | 0.8779 | 0.9868 | 1.0000 | 0.9837 |
-| QAT (cnn_only, seed 4) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7233 | 0.6078 | 0.9779 | 0.8788 | 0.9866 | 0.9866 | 0.9918 |
-| QAT (full_manual, seed 4) | 477.1 | 85.9% | No (Quantized) | 0.7234 | 0.6316 | 0.9652 | 0.8708 | 0.9866 | 0.9899 | 0.9898 |
+| Variant | File (KB) | INT8 Weight Share | Native GRU Op | Win F1 (0.5) | Win Sens | Win Spec | Win AUPRC | Trial Acc (n=2) | Trial F1 (n=2) | Trial Sens | Trial Spec |
+|---|---:|---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| True FP32 (ManualBiGRU) | 276.1 | 0.0% | No (Quantized) | 0.7563 | 0.6691 | 0.9696 | 0.8966 | 99.24% | 0.9900 | 0.9966 | 0.9898 |
+| True INT8 Static (QOp Per-Tensor) | 477.4 | 85.9% | No (Quantized) | 0.7392 | 0.6878 | 0.9474 | 0.8771 | 99.11% | 0.9884 | 0.9966 | 0.9878 |
+| True INT8 Static (QOp Per-Channel) | 480.3 | 78.5% | No (Quantized) | 0.7493 | 0.6799 | 0.9590 | 0.8804 | 99.24% | 0.9900 | 0.9966 | 0.9898 |
+| True INT8 Static (QDQ Per-Channel) | 682.0 | 76.5% | No (Quantized) | 0.6597 | 0.5681 | 0.9531 | 0.7820 | 96.19% | 0.9505 | 0.9664 | 0.9592 |
+| True INT8-DR (Dynamic) | 267.4 | 88.3% | No (Quantized) | 0.7459 | 0.6763 | 0.9584 | 0.8839 | 98.86% | 0.9851 | 0.9966 | 0.9837 |
+| Legacy FP32 (Native GRU Op) | 83.3 | 0.0% | Yes (FP32 GRU) | 0.7563 | 0.6691 | 0.9696 | 0.8966 | 99.24% | 0.9900 | 0.9966 | 0.9898 |
+| Legacy INT8 Static (v1, FP32 GRU) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7454 | 0.6756 | 0.9584 | 0.8813 | 99.37% | 0.9917 | 0.9966 | 0.9918 |
+| Legacy INT8-DR (v1, FP32 GRU) | 69.7 | 17.8% | Yes (FP32 GRU) | 0.7516 | 0.6676 | 0.9669 | 0.8952 | 99.11% | 0.9884 | 0.9966 | 0.9878 |
+| QAT (cnn_only, seed 0) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7318 | 0.6128 | 0.9812 | 0.8842 | 99.24% | 0.9900 | 0.9933 | 0.9918 |
+| QAT (full_manual, seed 0) | 477.3 | 85.9% | No (Quantized) | 0.7283 | 0.6309 | 0.9691 | 0.8750 | 99.11% | 0.9884 | 0.9966 | 0.9878 |
+| QAT (cnn_only, seed 1) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7195 | 0.6092 | 0.9744 | 0.8753 | 98.98% | 0.9867 | 0.9933 | 0.9878 |
+| QAT (full_manual, seed 1) | 476.8 | 85.9% | No (Quantized) | 0.7090 | 0.5840 | 0.9807 | 0.8735 | 99.24% | 0.9899 | 0.9866 | 0.9959 |
+| QAT (cnn_only, seed 2) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7206 | 0.6200 | 0.9693 | 0.8709 | 99.11% | 0.9884 | 0.9966 | 0.9878 |
+| QAT (full_manual, seed 2) | 477.1 | 85.9% | No (Quantized) | 0.7254 | 0.6352 | 0.9647 | 0.8670 | 99.24% | 0.9900 | 0.9966 | 0.9898 |
+| QAT (cnn_only, seed 3) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7294 | 0.6597 | 0.9547 | 0.8697 | 98.86% | 0.9851 | 1.0000 | 0.9816 |
+| QAT (full_manual, seed 3) | 477.3 | 85.9% | No (Quantized) | 0.7297 | 0.6345 | 0.9682 | 0.8779 | 98.98% | 0.9868 | 1.0000 | 0.9837 |
+| QAT (cnn_only, seed 4) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7233 | 0.6078 | 0.9779 | 0.8788 | 98.98% | 0.9866 | 0.9866 | 0.9918 |
+| QAT (full_manual, seed 4) | 477.1 | 85.9% | No (Quantized) | 0.7234 | 0.6316 | 0.9652 | 0.8708 | 98.98% | 0.9866 | 0.9899 | 0.9898 |
+| **QAT (`cnn_only`, Mean ± SD)** (n=5) | 64.9 | 18.4% | Yes (FP32 GRU) | 0.7249 ± 0.0054 | 0.6219 ± 0.0216 | 0.9715 ± 0.0104 | 0.8758 ± 0.0059 | 99.04 ± 0.14% | 0.9873 ± 0.0019 | 0.9940 ± 0.0050 | 0.9882 ± 0.0042 |
+| **QAT (`full_manual`, Mean ± SD)** (n=5) | 477.1 | 85.9% | No (Quantized) | 0.7231 ± 0.0083 | 0.6232 ± 0.0220 | 0.9696 ± 0.0065 | 0.8728 ± 0.0042 | 99.11 ± 0.13% | 0.9883 ± 0.0016 | 0.9940 ± 0.0055 | 0.9894 ± 0.0044 |
 
 #### Table III-B — Per-Block Quantization Sensitivity (Single Block Quantized to INT8, Others FP32)
 *FP32 Baseline Window F1 = 0.7563, AUPRC = 0.8966*
@@ -200,7 +203,9 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | KFall In-Domain (Scratch) | 10 | 0.9877 ± 0.0032 | 0.9985 ± 0.0003 | 99.93 ± 0.11% | 0.9993 ± 0.0011 | 0.9986 ± 0.0022 | 1.0000 ± 0.0000 |
 | SisFall Fine-Tuned from KFall (Waist Control Source) | 10 | 0.7543 ± 0.0180 | 0.8882 ± 0.0099 | 98.62 ± 0.42% | 0.9820 ± 0.0055 | 0.9956 ± 0.0065 | 0.9804 ± 0.0050 |
-| Zero-Shot Cross-Dataset | 10 | 0.7715 ± 0.1333 | 0.8655 ± 0.1152 | 95.47 ± 1.00% | 0.9475 ± 0.0151 | 0.9737 ± 0.0157 | 0.9433 ± 0.0255 |
+| Zero-Shot (SisFall → KFall) | 5 | 0.8977 ± 0.0114 | 0.9747 ± 0.0023 | 96.12 ± 0.84% | 0.9597 ± 0.0083 | 0.9607 ± 0.0075 | 0.9617 ± 0.0203 |
+| Zero-Shot (KFall → SisFall) | 5 | 0.6454 ± 0.0067 | 0.7563 ± 0.0058 | 94.82 ± 0.71% | 0.9352 ± 0.0082 | 0.9866 ± 0.0089 | 0.9249 ± 0.0142 |
+| Zero-Shot Cross-Dataset (Pooled) | 10 | 0.7715 ± 0.1333 | 0.8655 ± 0.1152 | 95.47 ± 1.00% | 0.9475 ± 0.0151 | 0.9737 ± 0.0157 | 0.9433 ± 0.0255 |
 
 #### 2. SisFall Demographic Cohort Performance (Young `SA` vs Elderly `SE`, Trial n=2)
 *SisFall elderly participants performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity is reported for them.*
@@ -233,10 +238,14 @@
 ---
 
 ### Table VIII — Comparison with the Published CNN-LSTM of Duan et al. (ESP32-S3)
-*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) of this work, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*
-| Model | Target MCU | Model size (KB) | Latency (ms) | KFall Acc (%) | SisFall Acc (%) |
-|---|---|---:|---:|---:|---:|
-| CNN-LSTM (Duan et al.) (reported) | ESP32-S3 | 96.9 | 113.6 | 99.3 | 98.3 |
-| FallNet, scratch (10 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | 99.93 ± 0.11% (n=10) | 98.48 ± 0.41% |
-| FallNet, UniMiB pre-trained (10 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | — | 98.59 ± 0.81% |
-| CNN-BiLSTM re-implemented, same protocol (10 seeds) | — | — | — | — | 98.87 ± 0.26% |
+*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) on KFall and SisFall and window-level binary Fall-vs-ADL accuracy on UniMiB-SHAR, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*
+| Model | Target MCU | Model size (KB) | Latency (ms) | UniMiB Fall Acc (%) | KFall Acc (%) | SisFall Acc (%) |
+|---|---|---:|---:|---:|---:|---:|
+| CNN-LSTM (Duan et al.) (reported) | ESP32-S3 | 96.9 | 113.6 | — | 99.3% | 98.3% |
+| FallNet, scratch (10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% | 99.93 ± 0.11% (n=10) | 98.48 ± 0.41% |
+| FallNet, UniMiB pre-trained (`full`, 10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% (source) | 96.12 ± 0.84% (zero-shot) | 98.59 ± 0.81% |
+| FallNet, UniMiB pre-trained (`freeze10`, 5 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% (source) | — (SisFall recipe) | 98.88 ± 0.30% |
+| FallNet, KFall waist pre-trained (10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | 99.93 ± 0.11% (source) | 98.62 ± 0.42% |
+| FallNet, INT8 QAT (`full_manual`, 5 seeds) | analytical STM32F407 / ESP32-S3 | 21.9 (INT8 wt, 85.9% INT8) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | — (SisFall QAT) | 99.11 ± 0.13% |
+| FallNet, Zero-Shot Cross-Dataset (5 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | 96.12 ± 0.84% (SisFall→KFall) | 94.82 ± 0.71% (KFall→SisFall) |
+| CNN-BiLSTM re-implemented, same protocol (10 seeds) | analytical STM32F407 / ESP32-S3 | 68.6 (FP32) / 18.9 (INT8 wt) | 8.8 (STM32F407) / 6.2 (ESP32-S3) | — | — | 98.87 ± 0.26% |

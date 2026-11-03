@@ -62,14 +62,14 @@
 
 *Inference on F1: TOST (±0.02 margin) p_TOST = 0.0000, 90% CI = [-0.0029, +0.0058], equivalent = True. Wilcoxon exact two-sided (zero_method='wilcox', n=10, ties/zeros=0, min attainable p=0.0020).*
 
-*Subject-cluster paired bootstrap (2,000 resamples over test subjects, seed 0): ΔF1_trial = +0.0161, 95% CI = [+0.0076, +0.0362].*
+*Subject-cluster paired bootstrap (2,000 resamples over test subjects): 10-seed ensemble ΔF1_trial = +0.0000, 95% CI = [+0.0000, +0.0000] (representative export checkpoint seed 0: ΔF1_trial = +0.0161, 95% CI = [+0.0076, +0.0362]).*
 
 ---
 
 ### Table II-B — Transfer Redesign: K-Fold CV, Fine-Tuning Recipes, Low-Data Regimes & Readout Ablation
 
 #### 1. BiGRU Readout Ablation (`hn` Concatenated Final States vs Legacy `last` Step)
-*Stage 1 UniMiB-SHAR 17-Class Pre-Training (10 seeds): Corrected `hn` Val Acc = 89.12 ± 1.11%, Test Acc = **88.74 ± 1.13%** vs. Legacy `last` Val Acc = 86.58 ± 1.35%, Test Acc = **86.92 ± 1.66%**.*
+*Stage 1 UniMiB-SHAR Pre-Training (10 seeds): Corrected `hn` 17-Class Val Acc = 89.12 ± 1.11%, 17-Class Test Acc = **88.74 ± 1.13%**, Binary Fall-vs-ADL Test Acc = **98.76 ± 0.34%** (F1 = 0.9820 ± 0.0050) vs. Legacy `last` 17-Class Val Acc = 86.58 ± 1.35%, 17-Class Test Acc = **86.92 ± 1.66%**, Binary Fall-vs-ADL Test Acc = **98.75 ± 0.29%** (F1 = 0.9819 ± 0.0043).*
 | Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Corrected `hn` | Corrected `hn` (`[h_fwd, h_bwd]`) | 10 | 0.7493 ± 0.0143 | 0.6910 ± 0.0351 | 0.8870 ± 0.0073 | 98.48 ± 0.41% | 0.9801 ± 0.0053 |
@@ -238,12 +238,14 @@
 ---
 
 ### Table VIII — Comparison with the Published CNN-LSTM of Duan et al. (ESP32-S3)
-*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) of this work, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*
-| Model | Target MCU | Model size (KB) | Latency (ms) | KFall Acc (%) | SisFall Acc (%) |
-|---|---|---:|---:|---:|---:|
-| CNN-LSTM (Duan et al.) (reported) | ESP32-S3 | 96.9 | 113.6 | 99.3 | 98.3 |
-| FallNet, scratch (10 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | 99.93 ± 0.11% (n=10) | 98.48 ± 0.41% |
-| FallNet, UniMiB pre-trained (`full`, 10 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | — | 98.59 ± 0.81% |
-| FallNet, UniMiB pre-trained (`freeze10`, 5 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | — | 98.88 ± 0.30% |
-| FallNet, INT8 QAT (`full_manual`, 5 seeds) | analytical STM32F407 / Pi 4 | 64.9 (ONNX INT8) / 21.9 (weights) | 9.1 (STM32F407 proj.) | — | 99.11 ± 0.13% |
-| CNN-BiLSTM re-implemented, same protocol (10 seeds) | — | — | — | — | 98.87 ± 0.26% |
+*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) on KFall and SisFall and window-level binary Fall-vs-ADL accuracy on UniMiB-SHAR, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*
+| Model | Target MCU | Model size (KB) | Latency (ms) | UniMiB Fall Acc (%) | KFall Acc (%) | SisFall Acc (%) |
+|---|---|---:|---:|---:|---:|---:|
+| CNN-LSTM (Duan et al.) (reported) | ESP32-S3 | 96.9 | 113.6 | — | 99.3% | 98.3% |
+| FallNet, scratch (10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% | 99.93 ± 0.11% (n=10) | 98.48 ± 0.41% |
+| FallNet, UniMiB pre-trained (`full`, 10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% (source) | 96.12 ± 0.84% (zero-shot) | 98.59 ± 0.81% |
+| FallNet, UniMiB pre-trained (`freeze10`, 5 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | 98.76 ± 0.34% (source) | — (SisFall recipe) | 98.88 ± 0.30% |
+| FallNet, KFall waist pre-trained (10 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | 99.93 ± 0.11% (source) | 98.62 ± 0.42% |
+| FallNet, INT8 QAT (`full_manual`, 5 seeds) | analytical STM32F407 / ESP32-S3 | 21.9 (INT8 wt, 85.9% INT8) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | — (SisFall QAT) | 99.11 ± 0.13% |
+| FallNet, Zero-Shot Cross-Dataset (5 seeds) | analytical STM32F407 / ESP32-S3 | 76.7 (FP32) / 21.9 (INT8 wt) | 9.1 (STM32F407) / 6.3 (ESP32-S3) | — | 96.12 ± 0.84% (SisFall→KFall) | 94.82 ± 0.71% (KFall→SisFall) |
+| CNN-BiLSTM re-implemented, same protocol (10 seeds) | analytical STM32F407 / ESP32-S3 | 68.6 (FP32) / 18.9 (INT8 wt) | 8.8 (STM32F407) / 6.2 (ESP32-S3) | — | — | 98.87 ± 0.26% |

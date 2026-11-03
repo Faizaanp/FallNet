@@ -568,6 +568,7 @@ def hardware_profile(model: nn.Module, seq_len: int = 80, in_channels: int = 4) 
         ("STM32L476 (Cortex-M4)", 80),
         ("STM32F407 (Cortex-M4)", 168),
         ("STM32F746 (Cortex-M7)", 216),
+        ("ESP32-S3 (Xtensa LX7)", 240),
     ]
     proj = {
         name: dict(

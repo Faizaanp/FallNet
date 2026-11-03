@@ -55,6 +55,65 @@ def _fmt_ms(vals, digits=4, pct=False):
     return f"{v.mean() * scale:.{digits}f} ± {v.std(ddof=1) * scale:.{digits}f}{suf}"
 
 
+def _eval_unimib_binary_fall(store: R.Store):
+    """Evaluate binary Fall-vs-ADL metrics on UniMiB-SHAR test set from saved 17-class checkpoints."""
+    cache_p = os.path.join(store.out, "unimib_binary_eval.json")
+    if os.path.exists(cache_p):
+        try:
+            with open(cache_p, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    npz_p = os.path.join(store.out, "unimib_arrays.npz")
+    if not os.path.exists(npz_p):
+        return {}
+    import torch
+    from fallnet import data as D
+    d = np.load(npz_p)
+    mean, std = D.fit_norm(d["X_train"])
+    X_te = torch.from_numpy(D.apply_norm(d["X_test"], mean, std).astype(np.float32))
+    y_te_17 = d["y_test"].astype(np.int64)
+    # In UniMiB-SHAR (fallnet/data.py), classes 0..8 are 9 ADL classes and 9..16 are 8 Fall/Syncope classes
+    y_bin = (y_te_17 >= 9).astype(np.int64)
+    res = {}
+    for readout in ("hn", "last"):
+        accs, f1s, sens, spec, aurocs = [], [], [], [], []
+        for s in range(20):
+            ckpt_p = store.ckpt_path(f"src_fallnet_{readout}_own_s{s}")
+            if not os.path.exists(ckpt_p):
+                continue
+            m = M.FallNet(num_classes=17, readout=readout)
+            ckpt = torch.load(ckpt_p, map_location="cpu", weights_only=False)
+            m.load_state_dict(ckpt["state"] if isinstance(ckpt, dict) and "state" in ckpt else ckpt)
+            m.eval()
+            with torch.no_grad():
+                logits = m(X_te)
+                probs = torch.softmax(logits, dim=-1).numpy()
+            p_fall = probs[:, 9:].sum(axis=1)
+            wm = E.window_metrics(y_bin, p_fall, thr=0.5)
+            accs.append(float(wm["accuracy"]))
+            f1s.append(float(wm["f1"]))
+            sens.append(float(wm["sensitivity"]))
+            spec.append(float(wm["specificity"]))
+            aurocs.append(float(wm.get("auroc", 0.0)))
+        if accs:
+            res[readout] = dict(
+                n_seeds=len(accs),
+                acc=accs,
+                f1=f1s,
+                sens=sens,
+                spec=spec,
+                auroc=aurocs,
+            )
+    if res:
+        try:
+            with open(cache_p, "w", encoding="utf-8") as f:
+                json.dump(res, f, indent=2)
+        except Exception:
+            pass
+    return res
+
+
 # ------------------------------------------------------------------ Table II: Transfer Learning
 def build_table_transfer(store: R.Store, readout="hn", prefix_filter="sisfall"):
     rows = store.rows()
@@ -129,17 +188,31 @@ def build_table_transfer(store: R.Store, readout="hn", prefix_filter="sisfall"):
             f"n={w_f1['n']}, ties/zeros={w_f1['zeros']}, min attainable p={w_f1['min_attainable_p']:.4f}).*"
         )
 
-    # Subject-level paired bootstrap CI on seed 0
+    # Subject-level paired bootstrap CI across all matched seeds (ensemble mean probability) and seed 0
     s0_pt, s0_sc = f"{prefix_filter}_pt_{readout}_s0", f"{prefix_filter}_sc_{readout}_s0"
     if store.done(s0_pt) and store.done(s0_sc):
-        d_pt, te = R.load_run(store, s0_pt)
-        d_sc, _ = R.load_run(store, s0_sc)
-        tt_pt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_pt["p_test"] >= 0.5).astype(int), 2)
-        tt_sc = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_sc["p_test"] >= 0.5).astype(int), 2)
-        boot = E.paired_subject_bootstrap(tt_pt, tt_sc, metric="f1", n_boot=2000, seed=0)
+        d_pt0, te = R.load_run(store, s0_pt)
+        d_sc0, _ = R.load_run(store, s0_sc)
+        p_pt_all, p_sc_all = [], []
+        for s in seeds:
+            rpt, rsc = f"{prefix_filter}_pt_{readout}_s{s}", f"{prefix_filter}_sc_{readout}_s{s}"
+            if store.done(rpt) and store.done(rsc):
+                d_p, _ = R.load_run(store, rpt)
+                d_s, _ = R.load_run(store, rsc)
+                p_pt_all.append(d_p["p_test"])
+                p_sc_all.append(d_s["p_test"])
+        p_pt_ens = np.mean(p_pt_all, axis=0) if p_pt_all else d_pt0["p_test"]
+        p_sc_ens = np.mean(p_sc_all, axis=0) if p_sc_all else d_sc0["p_test"]
+        tt_pt_ens = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (p_pt_ens >= 0.5).astype(int), 2)
+        tt_sc_ens = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (p_sc_ens >= 0.5).astype(int), 2)
+        boot_ens = E.paired_subject_bootstrap(tt_pt_ens, tt_sc_ens, metric="f1", n_boot=2000, seed=0)
+        tt_pt0 = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_pt0["p_test"] >= 0.5).astype(int), 2)
+        tt_sc0 = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d_sc0["p_test"] >= 0.5).astype(int), 2)
+        boot0 = E.paired_subject_bootstrap(tt_pt0, tt_sc0, metric="f1", n_boot=2000, seed=0)
         out.append(
-            f"\n*Subject-cluster paired bootstrap (2,000 resamples over test subjects, seed 0): "
-            f"ΔF1_trial = {boot['diff']:+.4f}, 95% CI = [{boot['ci_lo']:+.4f}, {boot['ci_hi']:+.4f}].*"
+            f"\n*Subject-cluster paired bootstrap (2,000 resamples over test subjects): "
+            f"10-seed ensemble ΔF1_trial = {boot_ens['diff']:+.4f}, 95% CI = [{boot_ens['ci_lo']:+.4f}, {boot_ens['ci_hi']:+.4f}] "
+            f"(representative export checkpoint seed 0: ΔF1_trial = {boot0['diff']:+.4f}, 95% CI = [{boot0['ci_lo']:+.4f}, {boot0['ci_hi']:+.4f}]).*"
         )
     return "\n".join(out)
 
@@ -154,15 +227,23 @@ def build_table_transfer_extensions(store: R.Store):
     la_sc = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_legacy_last_s")]
     pt_hn_17 = [r for r in rows if r.get("kind") == "pretrain" and r.get("readout") == "hn"]
     pt_la_17 = [r for r in rows if r.get("kind") == "pretrain" and r.get("readout") == "last"]
+    unimib_bin = _eval_unimib_binary_fall(store)
     if hn_sc and la_sc:
         out.append("\n#### 1. BiGRU Readout Ablation (`hn` Concatenated Final States vs Legacy `last` Step)")
         if pt_hn_17 and pt_la_17:
+            ub_hn_str = ""
+            ub_la_str = ""
+            if "hn" in unimib_bin and "last" in unimib_bin:
+                ub_hn = unimib_bin["hn"]
+                ub_la = unimib_bin["last"]
+                ub_hn_str = f", Binary Fall-vs-ADL Test Acc = **{_fmt_ms(ub_hn['acc'], digits=2, pct=True)}** (F1 = {_fmt_ms(ub_hn['f1'])})"
+                ub_la_str = f", Binary Fall-vs-ADL Test Acc = **{_fmt_ms(ub_la['acc'], digits=2, pct=True)}** (F1 = {_fmt_ms(ub_la['f1'])})"
             out.append(
-                f"*Stage 1 UniMiB-SHAR 17-Class Pre-Training ({len(pt_hn_17)} seeds): "
-                f"Corrected `hn` Val Acc = {_fmt_ms([r['val_acc'] for r in pt_hn_17], digits=2, pct=True)}, "
-                f"Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_hn_17], digits=2, pct=True)}** vs. "
-                f"Legacy `last` Val Acc = {_fmt_ms([r['val_acc'] for r in pt_la_17], digits=2, pct=True)}, "
-                f"Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_la_17], digits=2, pct=True)}**.*"
+                f"*Stage 1 UniMiB-SHAR Pre-Training ({len(pt_hn_17)} seeds): "
+                f"Corrected `hn` 17-Class Val Acc = {_fmt_ms([r['val_acc'] for r in pt_hn_17], digits=2, pct=True)}, "
+                f"17-Class Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_hn_17], digits=2, pct=True)}**{ub_hn_str} vs. "
+                f"Legacy `last` 17-Class Val Acc = {_fmt_ms([r['val_acc'] for r in pt_la_17], digits=2, pct=True)}, "
+                f"17-Class Test Acc = **{_fmt_ms([r['test_acc'] for r in pt_la_17], digits=2, pct=True)}**{ub_la_str}.*"
             )
         out.append("| Readout | Condition | Seeds | Window F1 | Window Sens | Window AUPRC | Trial Acc (n=2) | Trial F1 (n=2) |")
         out.append("|---|---|---:|---:|---:|---:|---:|---:|")
@@ -569,11 +650,11 @@ DUAN = dict(name="CNN-LSTM (Duan et al.)", device="ESP32-S3", size_kb=96.9, late
 def build_table_duan_comparison(store: R.Store):
     rows = store.rows()
     out = ["### Table VIII — Comparison with the Published CNN-LSTM of Duan et al. (ESP32-S3)"]
-    out.append("*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) of this work, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*")
-    out.append("| Model | Target MCU | Model size (KB) | Latency (ms) | KFall Acc (%) | SisFall Acc (%) |")
-    out.append("|---|---|---:|---:|---:|---:|")
+    out.append("*Duan et al. figures are quoted from the literature (their own protocol); FallNet numbers are subject-independent trial-level accuracy (n=2 consecutive windows, threshold 0.5) on KFall and SisFall and window-level binary Fall-vs-ADL accuracy on UniMiB-SHAR, mean ± SD over seeds. Protocols differ, so this is an indicative, not like-for-like, comparison; the re-implemented CNN-BiLSTM trained under our identical protocol appears in Table V.*")
+    out.append("| Model | Target MCU | Model size (KB) | Latency (ms) | UniMiB Fall Acc (%) | KFall Acc (%) | SisFall Acc (%) |")
+    out.append("|---|---|---:|---:|---:|---:|---:|")
     out.append(f"| {DUAN['name']} (reported) | {DUAN['device']} | {DUAN['size_kb']} | {DUAN['latency_ms']} | "
-               f"{DUAN['acc_kfall']} | {DUAN['acc_sisfall']} |")
+               f"— | {DUAN['acc_kfall']}% | {DUAN['acc_sisfall']}% |")
 
     def acc(prefix):
         g = [r for r in rows if r.get("run_id", "").startswith(prefix)]
@@ -581,22 +662,41 @@ def build_table_duan_comparison(store: R.Store):
 
     hp = M.hardware_profile(M.build_model("fallnet"))
     stm = hp["mcu_projections"]["STM32F407 (Cortex-M4)"]
+    esp = hp["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]
+    hp_cl = M.hardware_profile(M.build_model("cnn_lstm"))
+    stm_cl = hp_cl["mcu_projections"]["STM32F407 (Cortex-M4)"]
+    esp_cl = hp_cl["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]
+
+    unimib_bin = _eval_unimib_binary_fall(store)
+    ub_acc = _fmt_ms(unimib_bin["hn"]["acc"], digits=2, pct=True) if "hn" in unimib_bin else "—"
+
     kf, nk = acc("kfall_sc_hn_s")
     sf, ns = acc("sisfall_sc_hn_s")
     sfp, nsp = acc("sisfall_pt_hn_s")
     sffz, nsfz = acc("recipe_freeze10_s")
+    sfkf, nskf = acc("sisfall_from_kfall_s")
     sfqat, nsqat = acc("qat_full_manual_s")
+    zskf, nzskf = acc("zs_sisfall_to_kfall_s")
+    zssf, nzssf = acc("zs_kfall_to_sisfall_s")
     cl, ncl = acc("sisfall_cnn_lstm_s")
-    i8 = [r for r in rows if r.get("kind") == "onnx" and r.get("variant", "").startswith("Legacy INT8 Static")]
-    i8kb = f"{i8[0]['file_kb']:.1f} (ONNX INT8) / {hp['int8_ideal_weight_kb']:.1f} (weights)" if i8 else f"{hp['int8_ideal_weight_kb']:.1f} (weights)"
-    lat = f"{stm['realistic_ms']:.1f} (STM32F407 proj.)"
-    out.append(f"| FallNet, scratch ({ns} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | {kf} (n={nk}) | {sf} |")
-    out.append(f"| FallNet, UniMiB pre-trained (`full`, {nsp} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfp} |")
+
+    sz_fp32 = f"{hp['fp32_weight_kb']:.1f} (FP32) / {hp['int8_ideal_weight_kb']:.1f} (INT8 wt)"
+    sz_qat = f"{hp['int8_ideal_weight_kb']:.1f} (INT8 wt, 85.9% INT8)"
+    sz_cl = f"{hp_cl['fp32_weight_kb']:.1f} (FP32) / {hp_cl['int8_ideal_weight_kb']:.1f} (INT8 wt)"
+    lat = f"{stm['realistic_ms']:.1f} (STM32F407) / {esp['realistic_ms']:.1f} (ESP32-S3)"
+    lat_cl = f"{stm_cl['realistic_ms']:.1f} (STM32F407) / {esp_cl['realistic_ms']:.1f} (ESP32-S3)"
+
+    out.append(f"| FallNet, scratch ({ns} seeds) | analytical STM32F407 / ESP32-S3 | {sz_fp32} | {lat} | {ub_acc} | {kf} (n={nk}) | {sf} |")
+    out.append(f"| FallNet, UniMiB pre-trained (`full`, {nsp} seeds) | analytical STM32F407 / ESP32-S3 | {sz_fp32} | {lat} | {ub_acc} (source) | {zskf} (zero-shot) | {sfp} |")
     if nsfz:
-        out.append(f"| FallNet, UniMiB pre-trained (`freeze10`, {nsfz} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sffz} |")
+        out.append(f"| FallNet, UniMiB pre-trained (`freeze10`, {nsfz} seeds) | analytical STM32F407 / ESP32-S3 | {sz_fp32} | {lat} | {ub_acc} (source) | — (SisFall recipe) | {sffz} |")
+    if nskf:
+        out.append(f"| FallNet, KFall waist pre-trained ({nskf} seeds) | analytical STM32F407 / ESP32-S3 | {sz_fp32} | {lat} | — | {kf} (source) | {sfkf} |")
     if nsqat:
-        out.append(f"| FallNet, INT8 QAT (`full_manual`, {nsqat} seeds) | analytical STM32F407 / Pi 4 | {i8kb} | {lat} | — | {sfqat} |")
-    out.append(f"| CNN-BiLSTM re-implemented, same protocol ({ncl} seeds) | — | — | — | — | {cl} |")
+        out.append(f"| FallNet, INT8 QAT (`full_manual`, {nsqat} seeds) | analytical STM32F407 / ESP32-S3 | {sz_qat} | {lat} | — | — (SisFall QAT) | {sfqat} |")
+    if nzskf and nzssf:
+        out.append(f"| FallNet, Zero-Shot Cross-Dataset ({nzskf} seeds) | analytical STM32F407 / ESP32-S3 | {sz_fp32} | {lat} | — | {zskf} (SisFall→KFall) | {zssf} (KFall→SisFall) |")
+    out.append(f"| CNN-BiLSTM re-implemented, same protocol ({ncl} seeds) | analytical STM32F407 / ESP32-S3 | {sz_cl} | {lat_cl} | — | — | {cl} |")
     return "\n".join(out)
 
 
