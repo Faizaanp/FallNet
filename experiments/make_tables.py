@@ -420,6 +420,12 @@ def build_table_pi_benchmark(store: R.Store):
         for name, prof in d["op_profiling_ms"].items():
             top_str = ", ".join(f"`{k}`: {v:.3f} ms" for k, v in list(prof.items())[:6])
             out.append(f"| {name} | {top_str} |")
+    if "tflite_xnnpack" in d and d["tflite_xnnpack"]:
+        out.append("\n#### Table IV-C — Cross-Runtime Comparison (ONNX Runtime vs TFLite XNNPACK)")
+        out.append("| Runtime / Model | Mean ± Std (ms) | P95 (ms) |")
+        out.append("|---|---:|---:|")
+        for name, tf_res in d["tflite_xnnpack"].items():
+            out.append(f"| {name} | {tf_res['mean_ms']:.3f} ± {tf_res['std_ms']:.3f} | {tf_res['p95_ms']:.3f} |")
     return "\n".join(out)
 
 

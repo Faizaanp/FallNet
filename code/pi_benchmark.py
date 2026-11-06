@@ -31,7 +31,7 @@ import onnxruntime as ort
 
 def read_telemetry() -> dict:
     """Read CPU frequency (MHz), throttling bitmask, and SoC temperature on Raspberry Pi."""
-    telemetry = {"freq_mhz": None, "throttled_hex": None, "throttled_Occurred": False, "temp_c": None}
+    telemetry = {"freq_mhz": None, "throttled_hex": None, "throttled_occurred": False, "temp_c": None}
     try:
         res = subprocess.run(["vcgencmd", "measure_clock", "arm"], capture_output=True, text=True, timeout=2)
         telemetry["freq_mhz"] = round(int(res.stdout.strip().split("=")[1]) / 1e6, 1)
@@ -146,7 +146,7 @@ def benchmark_session(model_path: str, X_test: np.ndarray, threads: int = 1,
     }
 
 
-def profile_operator_breakdown(model_path: str, X_test: np.ndarray, threads: int = 1, runs: int = 200) -> dict:
+def profile_operator_breakdown(model_path: str, X_test: np.ndarray, threads: int = 1, runs: int = 50) -> dict:
     """Measure per-operator execution time (ms/inference) using ORT's built-in profiler."""
     so = ort.SessionOptions()
     so.intra_op_num_threads = threads
@@ -178,9 +178,24 @@ def verify_predictions(model_path: str, X_test: np.ndarray, y_test: np.ndarray |
     so = ort.SessionOptions()
     so.intra_op_num_threads = 1
     sess = ort.InferenceSession(model_path, so, providers=["CPUExecutionProvider"])
-    inp = sess.get_inputs()[0].name
-    logits = np.array([float(sess.run(None, {inp: X_test[i:i + 1].astype(np.float32)})[0].ravel()[0])
-                       for i in range(len(X_test))], dtype=np.float64)
+    inp_obj = sess.get_inputs()[0]
+    inp_name = inp_obj.name
+
+    # Determine if dynamic batching can be used (avoids 5,953 individual python-to-C++ calls)
+    b_dim = inp_obj.shape[0] if inp_obj.shape and len(inp_obj.shape) > 0 else None
+    can_batch = (b_dim is None or isinstance(b_dim, str) or b_dim == -1 or b_dim > 1)
+
+    if can_batch:
+        bs = 256
+        chunks = []
+        for i in range(0, len(X_test), bs):
+            out = sess.run(None, {inp_name: X_test[i:i + bs].astype(np.float32)})[0]
+            chunks.append(out.ravel())
+        logits = np.concatenate(chunks).astype(np.float64)
+    else:
+        logits = np.array([float(sess.run(None, {inp_name: X_test[i:i + 1].astype(np.float32)})[0].ravel()[0])
+                           for i in range(len(X_test))], dtype=np.float64)
+
     probs = 1.0 / (1.0 + np.exp(-logits))
     preds = (probs >= 0.5).astype(int)
     out = {}
@@ -204,7 +219,7 @@ def verify_predictions(model_path: str, X_test: np.ndarray, y_test: np.ndarray |
     return out
 
 
-def benchmark_tflite_optional(X_test: np.ndarray, n_warmup: int = 100, n_trials: int = 1000) -> dict:
+def benchmark_tflite_optional(X_test: np.ndarray, models_dir: str = ".", n_warmup: int = 100, n_trials: int = 1000) -> dict:
     """If tflite_runtime or tensorflow is installed and .tflite files exist, benchmark XNNPACK."""
     try:
         import tflite_runtime.interpreter as tflite
@@ -216,10 +231,11 @@ def benchmark_tflite_optional(X_test: np.ndarray, n_warmup: int = 100, n_trials:
             return {}
     out = {}
     for name, fname in [("TFLite FP32", "model_fp32.tflite"), ("TFLite INT8", "model_int8.tflite")]:
-        if not os.path.exists(fname):
+        cand = os.path.join(models_dir, fname) if not os.path.exists(fname) else fname
+        if not os.path.exists(cand):
             continue
         for threads in (1, 4):
-            interp = tflite.Interpreter(model_path=fname, num_threads=threads)
+            interp = tflite.Interpreter(model_path=cand, num_threads=threads)
             interp.allocate_tensors()
             in_det = interp.get_input_details()[0]
             in_idx = in_det["index"]
@@ -306,6 +322,11 @@ def main():
         "Legacy FP32 (v1, Native GRU)":        "fallnet_preprocessed.onnx",
         "Legacy INT8 Static (v1, FP32 GRU)":   "fallnet_int8.onnx",
         "Legacy INT8-DR (v1, FP32 GRU)":       "fallnet_int8dr.onnx",
+        # Architectural Baselines & Scaled Variants (Table V)
+        "FallNet-S (~10.7K)":                  "fallnet_S.onnx",
+        "FallNet-XS (~5.2K)":                  "fallnet_XS.onnx",
+        "BaselineCNN (~18.4K)":                "baseline_cnn.onnx",
+        "CNN-BiLSTM (~17.6K)":                 "cnn_lstm.onnx",
     }
 
     results = {"telemetry": telem_start, "benchmarks": {}, "op_profiling_ms": {}}
@@ -318,7 +339,7 @@ def main():
         b1 = benchmark_session(path, X_test, threads=1, n_warmup=args.warmup, n_trials=args.trials)
         b4 = benchmark_session(path, X_test, threads=4, n_warmup=args.warmup, n_trials=args.trials)
         ver = verify_predictions(path, X_test, y_test, host_ref)
-        prof = profile_operator_breakdown(path, X_test, threads=1, runs=200)
+        prof = profile_operator_breakdown(path, X_test, threads=1, runs=50)
         results["benchmarks"][name] = {
             "file_kb": file_kb,
             "weight_kb": weight_kb,
@@ -333,7 +354,7 @@ def main():
             print(f"  Verification: {ver}")
         print(f"  Top ops (1T ms): {dict(list(prof.items())[:4])}")
 
-    tfl = benchmark_tflite_optional(X_test, n_warmup=args.warmup, n_trials=args.trials)
+    tfl = benchmark_tflite_optional(X_test, models_dir=args.models_dir, n_warmup=args.warmup, n_trials=args.trials)
     if tfl:
         results["tflite_xnnpack"] = tfl
         print("\nTFLite (XNNPACK) results:", tfl)
