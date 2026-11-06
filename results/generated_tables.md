@@ -208,32 +208,71 @@
 | Zero-Shot Cross-Dataset (Pooled) | 10 | 0.7715 ± 0.1333 | 0.8655 ± 0.1152 | 95.47 ± 1.00% | 0.9475 ± 0.0151 | 0.9737 ± 0.0157 | 0.9433 ± 0.0255 |
 
 #### 2. SisFall Demographic Cohort Performance (Young `SA` vs Elderly `SE`, Trial n=2)
-*SisFall elderly participants performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity is reported for them.*
-| Cohort | Trials (falls) | Accuracy | F1 | Sensitivity | Specificity | Precision |
+*SisFall elderly participants in the test split (`SE13–SE15`) performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity / accuracy are reported for them.*
+| Cohort / Condition | Trials (Falls) | Accuracy | F1 | Sensitivity | Specificity | Precision |
 |---|---:|---:|---:|---:|---:|---:|
-| Young | 612 (298) | 99.35% | 0.9933 | 0.9966 | 0.9904 | 0.9900 |
-| Elderly | 176 (0) | 98.86% | n/a | n/a | 0.9886 | n/a |
+| Young (Pre-trained Seed 0) | 612 (298) | 99.35% | 0.9933 | 0.9966 | 0.9904 | 0.9900 |
+| Elderly (Pre-trained Seed 0) | 176 (0) | 98.86% | n/a | n/a | 0.9886 | n/a |
+| Young — Pre-trained (10-Seed Mean ± SD) | 612 (298) | 98.73 ± 0.79% | 0.9870 ± 0.0079 | 0.9940 ± 0.0059 | 0.9809 ± 0.0134 | 0.9803 ± 0.0135 |
+| Elderly — Pre-trained (10-Seed Mean ± SD) | 176 (0) | 98.12 ± 1.26% | n/a | n/a | 0.9812 ± 0.0126 | n/a |
+| Young — Scratch (10-Seed Mean ± SD) | 612 (298) | 98.59 ± 0.34% | 0.9857 ± 0.0034 | 0.9933 ± 0.0085 | 0.9790 ± 0.0092 | 0.9783 ± 0.0091 |
+| Elderly — Scratch (10-Seed Mean ± SD) | 176 (0) | 98.07 ± 0.81% | n/a | n/a | 0.9807 ± 0.0081 | n/a |
 
-#### 3. Per-ADL False-Positive Breakdown (Test Set ADL Activities D01–D19)
-| ADL Code | False Alarms (Trials) | Total Trials | FP Rate |
-|---|---:|---:|---:|
-| `D01` | 3 | 7 | 42.9% |
-| `D02` | 2 | 7 | 28.6% |
+#### 3A. Per-ADL False-Positive Breakdown Across 10 Seeds (Test Set ADL Activities D01–D19, n=2, τ=0.5)
+| ADL Code | Activity Description | Trials / Seed | Pre-trained FP Rate (Mean ± SD) | Pre-trained Total FP (10 Seeds) | Pre-trained Seed 0 FP | Scratch FP Rate (Mean ± SD) | Scratch Total FP (10 Seeds) | Scratch Seed 0 FP |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `D01` | Walking slowly (100 s) | 7 | 51.4 ± 18.1% | 36 / 70 | 3 / 7 | 41.4 ± 14.2% | 29 / 70 | 4 / 7 |
+| `D02` | Walking quickly (100 s) | 7 | 28.6 ± 0.0% | 20 / 70 | 2 / 7 | 24.3 ± 6.9% | 17 / 70 | 2 / 7 |
+| `D03` | Jogging slowly (100 s) | 7 | 0.0 ± 0.0% | 0 / 70 | 0 / 7 | 4.3 ± 6.9% | 3 / 70 | 1 / 7 |
+| `D04` | Jogging quickly (100 s) | 6 | 0.0 ± 0.0% | 0 / 60 | 0 / 6 | 1.7 ± 5.3% | 1 / 60 | 0 / 6 |
+| `D05` | Walking upstairs and downstairs slowly | 35 | 0.9 ± 1.9% | 3 / 350 | 0 / 35 | 1.1 ± 2.0% | 4 / 350 | 0 / 35 |
+| `D11` | Sitting a moment, trying to get up, collapse into chair | 35 | 3.4 ± 7.4% | 12 / 350 | 0 / 35 | 4.6 ± 4.7% | 16 / 350 | 4 / 35 |
+| `D12` | Sitting a moment, lying slowly, wait, sit again | 35 | 0.0 ± 0.0% | 0 / 350 | 0 / 35 | 0.3 ± 0.9% | 1 / 350 | 0 / 35 |
+| `D13` | Sitting a moment, lying quickly, wait, sit again | 20 | 0.0 ± 0.0% | 0 / 200 | 0 / 20 | 1.0 ± 2.1% | 2 / 200 | 0 / 20 |
+| `D14` | Lying on back, change to lateral position, wait, return | 35 | 0.3 ± 0.9% | 1 / 350 | 0 / 35 | 0.3 ± 0.9% | 1 / 350 | 0 / 35 |
+| `D16` | Standing, slowly bending without bending knees, getting up | 35 | 0.9 ± 2.7% | 3 / 350 | 0 / 35 | 1.7 ± 2.8% | 6 / 350 | 3 / 35 |
+| `D17` | Standing, get into a car, remain seated, and get out | 34 | 0.9 ± 2.0% | 3 / 340 | 0 / 34 | 0.0 ± 0.0% | 0 / 340 | 0 / 34 |
+| `D18` | Stumble while walking | 20 | 7.5 ± 6.8% | 15 / 200 | 0 / 20 | 10.0 ± 7.1% | 20 / 200 | 2 / 20 |
+| **All ADLs (`D01–D19`)** | **Total across all 19 ADL categories** | **490** | **1.90 ± 1.21%** | **93 / 4900** | **5 / 490** | **2.04 ± 0.68%** | **100 / 4900** | **16 / 490** |
 
-#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test)
+*Zero-FP ADL Categories (0.0 ± 0.0% false alarms across all 10 seeds): Pre-trained achieves zero false alarms on **11/19** ADL types (`D03`, `D04`, `D06`, `D07`, `D08`, `D09`, `D10`, `D12`, `D13`, `D15`, `D19`); Scratch achieves zero false alarms on **8/19** ADL types (`D06`, `D07`, `D08`, `D09`, `D10`, `D15`, `D17`, `D19`). Note that `D01` and `D02` are continuous 100-second locomotion recordings (1 trial per test subject = 7 trials total, ~49 windows/trial), so any single two-window alarm during a 100 s walk flags the trial; among short high-impact ADLs (20–35 trials/seed), false alarms concentrate in `D18` (stumble while walking) and `D11` (collapsing into a chair).*
+
+#### 3B. Per-Fall-Category (`F01–F15`) Trial Sensitivity Breakdown Across 10 Seeds (n=2, τ=0.5)
+| Fall Code | Fall Biomechanics Description | Trials / Seed | Pre-trained Sens (Mean ± SD) | Pre-trained Seed 0 (TP / N) | Pre-trained Missed (10 Seeds) | Scratch Sens (Mean ± SD) | Scratch Seed 0 (TP / N) | Scratch Missed (10 Seeds) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `F01` | Fall forward while walking caused by a slip | 19 | 100.0 ± 0.0% | 19 / 19 | 0 / 190 | 100.0 ± 0.0% | 19 / 19 | 0 / 190 |
+| `F02` | Fall backward while walking caused by a slip | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F03` | Lateral fall while walking caused by a slip | 20 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F04` | Fall forward while walking caused by a trip | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F05` | Fall forward while jogging caused by a trip | 20 | 96.5 ± 5.8% | 20 / 20 | 7 / 200 | 95.5 ± 6.4% | 20 / 20 | 9 / 200 |
+| `F06` | Vertical (syncope) fall while walking | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F07` | Fall while walking, dampening impact with hands on table | 20 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 | 98.5 ± 3.4% | 20 / 20 | 3 / 200 |
+| `F08` | Fall forward when trying to get up | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 |
+| `F09` | Lateral fall when trying to get up | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F10` | Fall forward when trying to sit down | 19 | 100.0 ± 0.0% | 19 / 19 | 0 / 190 | 100.0 ± 0.0% | 19 / 19 | 0 / 190 |
+| `F11` | Fall backward when trying to sit down | 20 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 |
+| `F12` | Lateral fall when trying to sit down | 20 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 | 100.0 ± 0.0% | 20 / 20 | 0 / 200 |
+| `F13` | Fall forward while sitting (fainting or falling asleep) | 20 | 97.0 ± 4.8% | 19 / 20 | 6 / 200 | 99.0 ± 3.2% | 20 / 20 | 2 / 200 |
+| `F14` | Fall backward while sitting (fainting or falling asleep) | 20 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 |
+| `F15` | Lateral fall while sitting (fainting or falling asleep) | 20 | 99.5 ± 1.6% | 20 / 20 | 1 / 200 | 98.5 ± 2.4% | 20 / 20 | 3 / 200 |
+| **All Falls (`F01–F15`)** | **Total across all 15 fall categories** | **298** | **99.40 ± 0.59%** | **297 / 298** | **18 / 2980** | **99.33 ± 0.85%** | **298 / 298** | **20 / 2980** |
+
+*100%-Sensitivity Fall Categories: Pre-trained achieves 100.0 ± 0.0% detection across all 10 seeds on **8/15** fall categories (`F01`, `F02`, `F04`, `F06`, `F08`, `F09`, `F10`, `F12`), and ≥99.5% on 13/15 categories. Residual missed trials occur primarily in `F05` (trip and fall forward while jogging, where vigorous pre-impact running oscillations mask the transition) and `F13` (slow forward slide from a seated faint/sleep posture).*
+
+#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test, n = 5 Seeds Mean ± SD)
 | Perturbation | Level | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |
 |---|---|---:|---:|---:|---:|---:|
-| Additive Gaussian Noise | 0.00g | 0.7410 | 0.8851 | 0.9816 | 0.9960 | 0.9796 |
-| Additive Gaussian Noise | 0.02g | 0.7387 | 0.8829 | 0.9861 | 0.9960 | 0.9853 |
-| Additive Gaussian Noise | 0.05g | 0.7243 | 0.8662 | 0.9880 | 0.9940 | 0.9890 |
-| Additive Gaussian Noise | 0.10g | 0.6861 | 0.8110 | 0.9798 | 0.9779 | 0.9890 |
-| Additive Gaussian Noise | 0.20g | 0.6136 | 0.7265 | 0.9420 | 0.8960 | 0.9967 |
-| 3D Sensor Axis Rotation | 0deg | 0.7410 | 0.8851 | 0.9816 | 0.9960 | 0.9796 |
-| 3D Sensor Axis Rotation | 5deg | 0.7407 | 0.8851 | 0.9816 | 0.9953 | 0.9800 |
-| 3D Sensor Axis Rotation | 10deg | 0.7426 | 0.8842 | 0.9832 | 0.9946 | 0.9824 |
-| 3D Sensor Axis Rotation | 15deg | 0.7394 | 0.8816 | 0.9815 | 0.9946 | 0.9804 |
-| 3D Sensor Axis Rotation | 30deg | 0.7233 | 0.8609 | 0.9732 | 0.9852 | 0.9759 |
-| 3D Sensor Axis Rotation | 45deg | 0.6795 | 0.8091 | 0.9550 | 0.9758 | 0.9588 |
+| Additive Gaussian Noise | 0.00g | 0.7410 ± 0.0118 | 0.8851 ± 0.0080 | 0.9816 ± 0.0116 | 0.9960 ± 0.0028 | 0.9796 ± 0.0141 |
+| Additive Gaussian Noise | 0.02g | 0.7387 ± 0.0100 | 0.8829 ± 0.0068 | 0.9861 ± 0.0028 | 0.9960 ± 0.0028 | 0.9853 ± 0.0034 |
+| Additive Gaussian Noise | 0.05g | 0.7243 ± 0.0076 | 0.8662 ± 0.0047 | 0.9880 ± 0.0063 | 0.9940 ± 0.0060 | 0.9890 ± 0.0047 |
+| Additive Gaussian Noise | 0.10g | 0.6861 ± 0.0136 | 0.8110 ± 0.0162 | 0.9798 ± 0.0045 | 0.9779 ± 0.0088 | 0.9890 ± 0.0018 |
+| Additive Gaussian Noise | 0.20g | 0.6136 ± 0.0257 | 0.7265 ± 0.0252 | 0.9420 ± 0.0239 | 0.8960 ± 0.0449 | 0.9967 ± 0.0034 |
+| 3D Sensor Axis Rotation | 0deg | 0.7410 ± 0.0118 | 0.8851 ± 0.0080 | 0.9816 ± 0.0116 | 0.9960 ± 0.0028 | 0.9796 ± 0.0141 |
+| 3D Sensor Axis Rotation | 5deg | 0.7407 ± 0.0109 | 0.8851 ± 0.0083 | 0.9816 ± 0.0118 | 0.9953 ± 0.0030 | 0.9800 ± 0.0142 |
+| 3D Sensor Axis Rotation | 10deg | 0.7426 ± 0.0102 | 0.8842 ± 0.0078 | 0.9832 ± 0.0108 | 0.9946 ± 0.0038 | 0.9824 ± 0.0121 |
+| 3D Sensor Axis Rotation | 15deg | 0.7394 ± 0.0080 | 0.8816 ± 0.0068 | 0.9815 ± 0.0084 | 0.9946 ± 0.0038 | 0.9804 ± 0.0087 |
+| 3D Sensor Axis Rotation | 30deg | 0.7233 ± 0.0075 | 0.8609 ± 0.0073 | 0.9732 ± 0.0076 | 0.9852 ± 0.0088 | 0.9759 ± 0.0082 |
+| 3D Sensor Axis Rotation | 45deg | 0.6795 ± 0.0141 | 0.8091 ± 0.0126 | 0.9550 ± 0.0046 | 0.9758 ± 0.0084 | 0.9588 ± 0.0049 |
 
 ---
 

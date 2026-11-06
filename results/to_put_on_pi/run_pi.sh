@@ -44,6 +44,9 @@ python3 pi_benchmark.py \
     --models_dir "${SCRIPT_DIR}" \
     --data "${SCRIPT_DIR}/X_test_sisfall.npy" \
     --labels "${SCRIPT_DIR}/y_test_sisfall.npy" \
+    --trial_meta "${SCRIPT_DIR}/test_trial_meta.npz" \
+    --raw_sample "${SCRIPT_DIR}/X_raw3_sample.npy" \
+    --norm_stats "${SCRIPT_DIR}/norm_stats.npz" \
     --host_ref "${SCRIPT_DIR}/host_reference_logits.npz" \
     --warmup 100 \
     --trials 1000 \
@@ -54,4 +57,3 @@ echo " Benchmark completed successfully!"
 echo " Results written to: ${SCRIPT_DIR}/pi_benchmark_results.json"
 echo " Copy pi_benchmark_results.json back to paper1/results/ on your host PC."
 echo "================================================================================"
-

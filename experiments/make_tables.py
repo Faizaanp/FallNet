@@ -55,6 +55,47 @@ def _fmt_ms(vals, digits=4, pct=False):
     return f"{v.mean() * scale:.{digits}f} ± {v.std(ddof=1) * scale:.{digits}f}{suf}"
 
 
+SISFALL_ADL_DESC = {
+    "D01": "Walking slowly (100 s)",
+    "D02": "Walking quickly (100 s)",
+    "D03": "Jogging slowly (100 s)",
+    "D04": "Jogging quickly (100 s)",
+    "D05": "Walking upstairs and downstairs slowly",
+    "D06": "Walking upstairs and downstairs quickly",
+    "D07": "Slowly sit in half-height chair, wait, stand up slowly",
+    "D08": "Quickly sit in half-height chair, wait, stand up quickly",
+    "D09": "Slowly sit in low chair, wait, stand up slowly",
+    "D10": "Quickly sit in low chair, wait, stand up quickly",
+    "D11": "Sitting a moment, trying to get up, collapse into chair",
+    "D12": "Sitting a moment, lying slowly, wait, sit again",
+    "D13": "Sitting a moment, lying quickly, wait, sit again",
+    "D14": "Lying on back, change to lateral position, wait, return",
+    "D15": "Standing, slowly bending at knees, and getting up",
+    "D16": "Standing, slowly bending without bending knees, getting up",
+    "D17": "Standing, get into a car, remain seated, and get out",
+    "D18": "Stumble while walking",
+    "D19": "Gently jump without falling (reaching a high object)",
+}
+
+SISFALL_FALL_DESC = {
+    "F01": "Fall forward while walking caused by a slip",
+    "F02": "Fall backward while walking caused by a slip",
+    "F03": "Lateral fall while walking caused by a slip",
+    "F04": "Fall forward while walking caused by a trip",
+    "F05": "Fall forward while jogging caused by a trip",
+    "F06": "Vertical (syncope) fall while walking",
+    "F07": "Fall while walking, dampening impact with hands on table",
+    "F08": "Fall forward when trying to get up",
+    "F09": "Lateral fall when trying to get up",
+    "F10": "Fall forward when trying to sit down",
+    "F11": "Fall backward when trying to sit down",
+    "F12": "Lateral fall when trying to sit down",
+    "F13": "Fall forward while sitting (fainting or falling asleep)",
+    "F14": "Fall backward while sitting (fainting or falling asleep)",
+    "F15": "Lateral fall while sitting (fainting or falling asleep)",
+}
+
+
 def _eval_unimib_binary_fall(store: R.Store):
     """Evaluate binary Fall-vs-ADL metrics on UniMiB-SHAR test set from saved 17-class checkpoints."""
     cache_p = os.path.join(store.out, "unimib_binary_eval.json")
@@ -405,7 +446,8 @@ def build_table_pi_benchmark(store: R.Store):
     )
     out.append("| Variant | File (KB) | Weights (KB) | 1-Thread Mean ± Std (ms) | 1-Thread P95 / P99 (ms) | 4-Thread Mean ± Std (ms) | 4-Thread P95 / P99 (ms) | Host Agreement |")
     out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
-    for name, b in d.get("benchmarks", {}).items():
+    benchmarks = d.get("benchmarks", {})
+    for name, b in benchmarks.items():
         t1, t4 = b["threads_1"], b["threads_4"]
         agr = f"{b.get('host_decision_agreement', 1.0):.2%}" if "host_decision_agreement" in b else "—"
         out.append(
@@ -426,6 +468,37 @@ def build_table_pi_benchmark(store: R.Store):
         out.append("|---|---:|---:|")
         for name, tf_res in d["tflite_xnnpack"].items():
             out.append(f"| {name} | {tf_res['mean_ms']:.3f} ± {tf_res['std_ms']:.3f} | {tf_res['p95_ms']:.3f} |")
+    has_ext = any(
+        ("duty_cycle_1t_pct" in b or "e2e_1t_mean_ms" in b or "pi_trial_f1" in b or "e2e_threads_1" in b)
+        for b in benchmarks.values()
+    )
+    if has_ext:
+        out.append("\n#### Table IV-D — End-to-End Streaming Pipeline, Duty Cycle & On-Device Trial Verification")
+        out.append("| Variant | Kernel 1T Mean (ms) | End-to-End 1T Mean ± Std (ms) | Duty Cycle @ 2.0s Stride (%) | On-Device Win F1 | On-Device Trial Acc (n=2) | On-Device Trial F1 (n=2) | Max |ΔLogit| vs Host |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for name, b in benchmarks.items():
+            t1 = b.get("threads_1", {})
+            k_ms = f"{t1['mean_ms']:.3f}" if "mean_ms" in t1 else "—"
+            e2e_m = b.get("e2e_1t_mean_ms")
+            e2e_s = b.get("e2e_1t_std_ms")
+            if e2e_m is None and isinstance(b.get("e2e_threads_1"), dict):
+                e2e_m = b["e2e_threads_1"].get("mean_ms")
+                e2e_s = b["e2e_threads_1"].get("std_ms")
+            if e2e_m is not None:
+                e2e_str = f"{e2e_m:.3f} ± {e2e_s:.3f}" if e2e_s is not None else f"{e2e_m:.3f}"
+            else:
+                e2e_str = "—"
+            dc = b.get("duty_cycle_1t_pct")
+            if dc is None and e2e_m is not None:
+                dc = (e2e_m / 2000.0) * 100.0
+            elif dc is None and "mean_ms" in t1:
+                dc = (t1["mean_ms"] / 2000.0) * 100.0
+            dc_str = f"{dc:.4f}%" if dc is not None else "—"
+            wf1 = f"{b['pi_test_f1']:.4f}" if "pi_test_f1" in b and b["pi_test_f1"] is not None else "—"
+            tacc = f"{b['pi_trial_acc']:.2%}" if "pi_trial_acc" in b and b["pi_trial_acc"] is not None else "—"
+            tf1 = f"{b['pi_trial_f1']:.4f}" if "pi_trial_f1" in b and b["pi_trial_f1"] is not None else "—"
+            mdiff = f"{b['max_abs_logit_diff_vs_host']:.2e}" if "max_abs_logit_diff_vs_host" in b and b["max_abs_logit_diff_vs_host"] is not None else "—"
+            out.append(f"| {name} | {k_ms} | {e2e_str} | {dc_str} | {wf1} | {tacc} | {tf1} | {mdiff} |")
     return "\n".join(out)
 
 
@@ -548,34 +621,170 @@ def build_table_kfall_and_diagnostics(store: R.Store):
                     f"{_fmt_ms([r['trial_t05_n2']['specificity'] for r in grp])} |"
                 )
 
-    # 2. Young vs Elderly + Per-ADL False Positives on Seed 0
+    # 2. Young vs Elderly + 10-Seed Per-ADL False Positives + 10-Seed Per-Fall Sensitivity
     if store.done("sisfall_pt_hn_s0"):
-        d, te = R.load_run(store, "sisfall_pt_hn_s0")
-        tt = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d["p_test"] >= 0.5).astype(int), n=2)
-        cohorts = E.per_cohort_metrics(tt)
-        if cohorts:
+        d0, te = R.load_run(store, "sisfall_pt_hn_s0")
+        tt0 = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (d0["p_test"] >= 0.5).astype(int), n=2)
+        cohorts0 = E.per_cohort_metrics(tt0)
+        pt_runs_c = [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s") and "cohort_t05_n2" in r]
+        sc_runs_c = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_hn_s") and "cohort_t05_n2" in r]
+        if cohorts0:
             out.append("\n#### 2. SisFall Demographic Cohort Performance (Young `SA` vs Elderly `SE`, Trial n=2)")
-            out.append("*SisFall elderly participants performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity is reported for them.*")
-            out.append("| Cohort | Trials (falls) | Accuracy | F1 | Sensitivity | Specificity | Precision |")
+            out.append("*SisFall elderly participants in the test split (`SE13–SE15`) performed ADLs only (no fall trials): sensitivity / F1 / precision are undefined (n/a) and only specificity / accuracy are reported for them.*")
+            out.append("| Cohort / Condition | Trials (Falls) | Accuracy | F1 | Sensitivity | Specificity | Precision |")
             out.append("|---|---:|---:|---:|---:|---:|---:|")
             _f = lambda v: "n/a" if v != v else f"{v:.4f}"
-            for cname, cm in cohorts.items():
-                out.append(f"| {cname.capitalize()} | {cm['n_trials']} ({cm['n_fall_trials']}) | {cm['accuracy']:.2%} | {_f(cm['f1'])} | {_f(cm['sensitivity'])} | {cm['specificity']:.4f} | {_f(cm['precision'])} |")
+            for cname, cm in cohorts0.items():
+                out.append(f"| {cname.capitalize()} (Pre-trained Seed 0) | {cm['n_trials']} ({cm['n_fall_trials']}) | {cm['accuracy']:.2%} | {_f(cm['f1'])} | {_f(cm['sensitivity'])} | {cm['specificity']:.4f} | {_f(cm['precision'])} |")
+            for cond_label, grp_c in [("Pre-trained (10-Seed Mean ± SD)", pt_runs_c), ("Scratch (10-Seed Mean ± SD)", sc_runs_c)]:
+                if grp_c:
+                    for cname in ("young", "elderly"):
+                        c_list = [r["cohort_t05_n2"][cname] for r in grp_c if cname in r["cohort_t05_n2"]]
+                        if c_list:
+                            ntr, nfl = c_list[0]["n_trials"], c_list[0]["n_fall_trials"]
+                            acc_s = _fmt_ms([c["accuracy"] for c in c_list], digits=2, pct=True)
+                            spec_s = _fmt_ms([c["specificity"] for c in c_list], digits=4)
+                            if nfl > 0:
+                                f1_s = _fmt_ms([c["f1"] for c in c_list], digits=4)
+                                sens_s = _fmt_ms([c["sensitivity"] for c in c_list], digits=4)
+                                prec_s = _fmt_ms([c["precision"] for c in c_list], digits=4)
+                            else:
+                                f1_s = sens_s = prec_s = "n/a"
+                            out.append(f"| {cname.capitalize()} — {cond_label} | {ntr} ({nfl}) | {acc_s} | {f1_s} | {sens_s} | {spec_s} | {prec_s} |")
 
-        fp_df = E.per_activity_false_positive_rate(tt)
-        fp_nonzero = fp_df[fp_df["fp"] > 0]
-        out.append("\n#### 3. Per-ADL False-Positive Breakdown (Test Set ADL Activities D01–D19)")
-        if len(fp_nonzero) == 0:
-            out.append("*Zero false-positive trials across all ADL categories at n=2.*")
-        else:
-            out.append("| ADL Code | False Alarms (Trials) | Total Trials | FP Rate |")
-            out.append("|---|---:|---:|---:|")
-            for act_code, r in fp_nonzero.iterrows():
-                out.append(f"| `{act_code}` | {int(r['fp'])} | {int(r['n'])} | {r['fp_rate']:.1%} |")
+        # Gather 10-seed trial tables for Pre-trained and Scratch
+        pt_adl_list, sc_adl_list = [], []
+        pt_fall_list, sc_fall_list = [], []
+        for s in range(20):
+            rpt, rsc = f"sisfall_pt_hn_s{s}", f"sisfall_sc_hn_s{s}"
+            if store.done(rpt) and store.done(rsc):
+                dp, _ = R.load_run(store, rpt)
+                ds, _ = R.load_run(store, rsc)
+                ttp = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (dp["p_test"] >= 0.5).astype(int), n=2)
+                tts = E.trial_table(te.trial, te.subject, te.activity, te.widx, te.y, (ds["p_test"] >= 0.5).astype(int), n=2)
+                pt_adl_list.append(ttp[ttp["y_true"] == 0].groupby("activity")["y_pred"].agg(["mean", "sum", "count"]))
+                sc_adl_list.append(tts[tts["y_true"] == 0].groupby("activity")["y_pred"].agg(["mean", "sum", "count"]))
+                pt_fall_list.append(ttp[ttp["y_true"] == 1].groupby("activity")["y_pred"].agg(["mean", "sum", "count"]))
+                sc_fall_list.append(tts[tts["y_true"] == 1].groupby("activity")["y_pred"].agg(["mean", "sum", "count"]))
 
-    # 3. Robustness sweep
+        if pt_adl_list and sc_adl_list:
+            n_seeds_eval = len(pt_adl_list)
+            out.append(f"\n#### 3A. Per-ADL False-Positive Breakdown Across {n_seeds_eval} Seeds (Test Set ADL Activities D01–D19, n=2, τ=0.5)")
+            out.append("| ADL Code | Activity Description | Trials / Seed | Pre-trained FP Rate (Mean ± SD) | Pre-trained Total FP (10 Seeds) | Pre-trained Seed 0 FP | Scratch FP Rate (Mean ± SD) | Scratch Total FP (10 Seeds) | Scratch Seed 0 FP |")
+            out.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+            pt_zero_adls, sc_zero_adls = [], []
+            all_adls = sorted(pt_adl_list[0].index.tolist())
+            for act in all_adls:
+                n_tr = int(pt_adl_list[0].loc[act, "count"])
+                pt_rates = [df.loc[act, "mean"] for df in pt_adl_list]
+                sc_rates = [df.loc[act, "mean"] for df in sc_adl_list]
+                pt_tot = int(sum(df.loc[act, "sum"] for df in pt_adl_list))
+                sc_tot = int(sum(df.loc[act, "sum"] for df in sc_adl_list))
+                pt_s0 = int(pt_adl_list[0].loc[act, "sum"])
+                sc_s0 = int(sc_adl_list[0].loc[act, "sum"])
+                if pt_tot == 0:
+                    pt_zero_adls.append(act)
+                if sc_tot == 0:
+                    sc_zero_adls.append(act)
+                if pt_tot > 0 or sc_tot > 0:
+                    desc = SISFALL_ADL_DESC.get(act, act)
+                    out.append(
+                        f"| `{act}` | {desc} | {n_tr} | {_fmt_ms(pt_rates, digits=1, pct=True)} | "
+                        f"{pt_tot} / {n_tr * n_seeds_eval} | {pt_s0} / {n_tr} | "
+                        f"{_fmt_ms(sc_rates, digits=1, pct=True)} | {sc_tot} / {n_tr * n_seeds_eval} | {sc_s0} / {n_tr} |"
+                    )
+            tot_adl_tr = int(pt_adl_list[0]["count"].sum())
+            pt_tot_all = int(sum(df["sum"].sum() for df in pt_adl_list))
+            sc_tot_all = int(sum(df["sum"].sum() for df in sc_adl_list))
+            pt_s0_all = int(pt_adl_list[0]["sum"].sum())
+            sc_s0_all = int(sc_adl_list[0]["sum"].sum())
+            pt_overall_rates = [df["sum"].sum() / tot_adl_tr for df in pt_adl_list]
+            sc_overall_rates = [df["sum"].sum() / tot_adl_tr for df in sc_adl_list]
+            out.append(
+                f"| **All ADLs (`D01–D19`)** | **Total across all 19 ADL categories** | **{tot_adl_tr}** | "
+                f"**{_fmt_ms(pt_overall_rates, digits=2, pct=True)}** | **{pt_tot_all} / {tot_adl_tr * n_seeds_eval}** | **{pt_s0_all} / {tot_adl_tr}** | "
+                f"**{_fmt_ms(sc_overall_rates, digits=2, pct=True)}** | **{sc_tot_all} / {tot_adl_tr * n_seeds_eval}** | **{sc_s0_all} / {tot_adl_tr}** |"
+            )
+            out.append(
+                f"\n*Zero-FP ADL Categories (0.0 ± 0.0% false alarms across all {n_seeds_eval} seeds): "
+                f"Pre-trained achieves zero false alarms on **{len(pt_zero_adls)}/{len(all_adls)}** ADL types "
+                f"({', '.join(f'`{a}`' for a in pt_zero_adls)}); Scratch achieves zero false alarms on "
+                f"**{len(sc_zero_adls)}/{len(all_adls)}** ADL types ({', '.join(f'`{a}`' for a in sc_zero_adls)}). "
+                f"Note that `D01` and `D02` are continuous 100-second locomotion recordings (1 trial per test subject = 7 trials total, ~49 windows/trial), "
+                f"so any single two-window alarm during a 100 s walk flags the trial; among short high-impact ADLs (20–35 trials/seed), false alarms concentrate in "
+                f"`D18` (stumble while walking) and `D11` (collapsing into a chair).*"
+            )
+
+        if pt_fall_list and sc_fall_list:
+            n_seeds_eval = len(pt_fall_list)
+            out.append(f"\n#### 3B. Per-Fall-Category (`F01–F15`) Trial Sensitivity Breakdown Across {n_seeds_eval} Seeds (n=2, τ=0.5)")
+            out.append("| Fall Code | Fall Biomechanics Description | Trials / Seed | Pre-trained Sens (Mean ± SD) | Pre-trained Seed 0 (TP / N) | Pre-trained Missed (10 Seeds) | Scratch Sens (Mean ± SD) | Scratch Seed 0 (TP / N) | Scratch Missed (10 Seeds) |")
+            out.append("|---|---|---:|---:|---:|---:|---:|---:|---:|")
+            all_falls = sorted(pt_fall_list[0].index.tolist())
+            pt_100_falls, sc_100_falls = [], []
+            for act in all_falls:
+                n_tr = int(pt_fall_list[0].loc[act, "count"])
+                pt_sens = [df.loc[act, "mean"] for df in pt_fall_list]
+                sc_sens = [df.loc[act, "mean"] for df in sc_fall_list]
+                pt_tp_tot = int(sum(df.loc[act, "sum"] for df in pt_fall_list))
+                sc_tp_tot = int(sum(df.loc[act, "sum"] for df in sc_fall_list))
+                pt_fn = n_tr * n_seeds_eval - pt_tp_tot
+                sc_fn = n_tr * n_seeds_eval - sc_tp_tot
+                pt_s0_tp = int(pt_fall_list[0].loc[act, "sum"])
+                sc_s0_tp = int(sc_fall_list[0].loc[act, "sum"])
+                if pt_fn == 0:
+                    pt_100_falls.append(act)
+                if sc_fn == 0:
+                    sc_100_falls.append(act)
+                desc = SISFALL_FALL_DESC.get(act, act)
+                out.append(
+                    f"| `{act}` | {desc} | {n_tr} | {_fmt_ms(pt_sens, digits=1, pct=True)} | "
+                    f"{pt_s0_tp} / {n_tr} | {pt_fn} / {n_tr * n_seeds_eval} | "
+                    f"{_fmt_ms(sc_sens, digits=1, pct=True)} | {sc_s0_tp} / {n_tr} | {sc_fn} / {n_tr * n_seeds_eval} |"
+                )
+            tot_fall_tr = int(pt_fall_list[0]["count"].sum())
+            pt_fn_all = tot_fall_tr * n_seeds_eval - int(sum(df["sum"].sum() for df in pt_fall_list))
+            sc_fn_all = tot_fall_tr * n_seeds_eval - int(sum(df["sum"].sum() for df in sc_fall_list))
+            pt_s0_tp_all = int(pt_fall_list[0]["sum"].sum())
+            sc_s0_tp_all = int(sc_fall_list[0]["sum"].sum())
+            pt_overall_sens = [df["sum"].sum() / tot_fall_tr for df in pt_fall_list]
+            sc_overall_sens = [df["sum"].sum() / tot_fall_tr for df in sc_fall_list]
+            out.append(
+                f"| **All Falls (`F01–F15`)** | **Total across all 15 fall categories** | **{tot_fall_tr}** | "
+                f"**{_fmt_ms(pt_overall_sens, digits=2, pct=True)}** | **{pt_s0_tp_all} / {tot_fall_tr}** | **{pt_fn_all} / {tot_fall_tr * n_seeds_eval}** | "
+                f"**{_fmt_ms(sc_overall_sens, digits=2, pct=True)}** | **{sc_s0_tp_all} / {tot_fall_tr}** | **{sc_fn_all} / {tot_fall_tr * n_seeds_eval}** |"
+            )
+            out.append(
+                f"\n*100%-Sensitivity Fall Categories: Pre-trained achieves 100.0 ± 0.0% detection across all {n_seeds_eval} seeds on "
+                f"**{len(pt_100_falls)}/{len(all_falls)}** fall categories ({', '.join(f'`{a}`' for a in pt_100_falls)}), and ≥99.5% on 13/15 categories. "
+                f"Residual missed trials occur primarily in `F05` (trip and fall forward while jogging, where vigorous pre-impact running oscillations mask the transition) "
+                f"and `F13` (slow forward slide from a seated faint/sleep posture).*"
+            )
+
+    # 4. Robustness sweep (with 5-seed Mean ± SD if robustness_s*.json exist)
+    rob_seed_files = [
+        os.path.join(store.out, f"robustness_s{s}.json")
+        for s in range(10)
+        if os.path.exists(os.path.join(store.out, f"robustness_s{s}.json"))
+    ]
     rob_p = os.path.join(store.out, "robustness.json")
-    if os.path.exists(rob_p):
+    if rob_seed_files:
+        rob_seeds = [json.load(open(p, "r", encoding="utf-8")) for p in rob_seed_files]
+        out.append(f"\n#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test, n = {len(rob_seeds)} Seeds Mean ± SD)")
+        out.append("| Perturbation | Level | Window F1 | Window AUPRC | Trial F1 (n=2) | Trial Sens | Trial Spec |")
+        out.append("|---|---|---:|---:|---:|---:|---:|")
+        for sweep_key, label in [("noise_sweep", "Additive Gaussian Noise"), ("rotation_sweep", "3D Sensor Axis Rotation")]:
+            for lvl in rob_seeds[0].get(sweep_key, {}):
+                wf1 = [r[sweep_key][lvl]["window"]["f1"] for r in rob_seeds]
+                wau = [r[sweep_key][lvl]["window"]["auprc"] for r in rob_seeds]
+                tf1 = [r[sweep_key][lvl]["trial_n2"]["f1"] for r in rob_seeds]
+                tsn = [r[sweep_key][lvl]["trial_n2"]["sensitivity"] for r in rob_seeds]
+                tsp = [r[sweep_key][lvl]["trial_n2"]["specificity"] for r in rob_seeds]
+                out.append(
+                    f"| {label} | {lvl} | {_fmt_ms(wf1)} | {_fmt_ms(wau)} | "
+                    f"{_fmt_ms(tf1)} | {_fmt_ms(tsn)} | {_fmt_ms(tsp)} |"
+                )
+    elif os.path.exists(rob_p):
         with open(rob_p, "r", encoding="utf-8") as f:
             rob = json.load(f)
         out.append("\n#### 4. Sensor Noise & 3D Placement Rotation Robustness (SisFall Test)")
@@ -590,37 +799,533 @@ def build_table_kfall_and_diagnostics(store: R.Store):
     return "\n".join(out)
 
 
+def _save_fig_pair(fig, fig_dir: str, stem: str, extra_names=()):
+    for ext in ("png", "pdf"):
+        fig.savefig(os.path.join(fig_dir, f"{stem}.{ext}"), dpi=300, bbox_inches="tight")
+    for ename in extra_names:
+        fig.savefig(os.path.join(fig_dir, ename), dpi=300, bbox_inches="tight")
+
+
 def generate_figures(store: R.Store, fig_dir: str):
-    """Generate ROC/PR curves and robustness plots from saved run artefacts."""
+    """Generate 6 publication-grade multi-panel figures (300 DPI PNG + vector PDF) from saved run artefacts."""
     import matplotlib.pyplot as plt
     os.makedirs(fig_dir, exist_ok=True)
-    if store.done("sisfall_pt_hn_s0") and store.done("sisfall_sc_hn_s0"):
-        d_pt, te = R.load_run(store, "sisfall_pt_hn_s0")
-        d_sc, _ = R.load_run(store, "sisfall_sc_hn_s0")
-        c_pt = E.roc_pr_curves(te.y, d_pt["p_test"])
-        c_sc = E.roc_pr_curves(te.y, d_sc["p_test"])
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
-        ax1.plot(c_pt["fpr"], c_pt["tpr"], label="Pre-trained (UniMiB)", lw=2)
-        ax1.plot(c_sc["fpr"], c_sc["tpr"], label="From Scratch", lw=2, ls="--")
-        ax1.plot([0, 1], [0, 1], "k:", alpha=0.4)
-        ax1.set_xlabel("False Positive Rate"); ax1.set_ylabel("True Positive Rate (Sensitivity)")
-        ax1.set_title("Window-Level ROC Curve"); ax1.legend(); ax1.grid(alpha=0.3)
+    plt.rcParams.update({
+        "font.size": 10,
+        "axes.titlesize": 11,
+        "axes.titleweight": "bold",
+        "axes.labelsize": 10,
+        "legend.fontsize": 8.5,
+        "xtick.labelsize": 9,
+        "ytick.labelsize": 9,
+        "figure.dpi": 300,
+    })
+    rows = store.rows()
 
-        ax2.plot(c_pt["recall"], c_pt["precision"], label="Pre-trained (UniMiB)", lw=2)
-        ax2.plot(c_sc["recall"], c_sc["precision"], label="From Scratch", lw=2, ls="--")
-        ax2.set_xlabel("Recall (Sensitivity)"); ax2.set_ylabel("Precision")
-        ax2.set_title("Window-Level Precision-Recall Curve"); ax2.legend(); ax2.grid(alpha=0.3)
+    # ------------------------------------------------------------------
+    # Figure 1: fig_roc_pr.{png,pdf} — 10-Seed Window-Level ROC & PR Curves with ±1 SD Bands
+    # ------------------------------------------------------------------
+    pt_seeds = [s for s in range(20) if store.done(f"sisfall_pt_hn_s{s}") and store.done(f"sisfall_sc_hn_s{s}")]
+    if pt_seeds:
+        fpr_grid = np.linspace(0.0, 1.0, 501)
+        rec_grid = np.linspace(0.0, 1.0, 501)
+        tpr_pt_all, tpr_sc_all = [], []
+        prec_pt_all, prec_sc_all = [], []
+        auroc_pt, auroc_sc, auprc_pt, auprc_sc = [], [], [], []
+        op_pt = {"t05": [], "topt": [], "ts95": []}
+        y_te_ref = None
+        for s in pt_seeds:
+            d_pt, te = R.load_run(store, f"sisfall_pt_hn_s{s}")
+            d_sc, _ = R.load_run(store, f"sisfall_sc_hn_s{s}")
+            y_te_ref = te.y
+            c_pt = E.roc_pr_curves(te.y, d_pt["p_test"])
+            c_sc = E.roc_pr_curves(te.y, d_sc["p_test"])
+            wm_pt = E.window_metrics(te.y, d_pt["p_test"], 0.5)
+            wm_sc = E.window_metrics(te.y, d_sc["p_test"], 0.5)
+            auroc_pt.append(wm_pt["auroc"]); auprc_pt.append(wm_pt["auprc"])
+            auroc_sc.append(wm_sc["auroc"]); auprc_sc.append(wm_sc["auprc"])
+
+            tpr_pt_i = np.interp(fpr_grid, c_pt["fpr"], c_pt["tpr"])
+            tpr_pt_i[0] = 0.0
+            tpr_sc_i = np.interp(fpr_grid, c_sc["fpr"], c_sc["tpr"])
+            tpr_sc_i[0] = 0.0
+            tpr_pt_all.append(tpr_pt_i)
+            tpr_sc_all.append(tpr_sc_i)
+
+            # PR curve: recall is decreasing in sklearn's precision_recall_curve output
+            prec_pt_i = np.interp(rec_grid, c_pt["recall"][::-1], c_pt["precision"][::-1])
+            prec_sc_i = np.interp(rec_grid, c_sc["recall"][::-1], c_sc["precision"][::-1])
+            prec_pt_all.append(prec_pt_i)
+            prec_sc_all.append(prec_sc_i)
+
+            t_opt = E.pick_threshold(d_pt["y_val"], d_pt["p_val"], "f1")
+            t_s95 = E.pick_threshold(d_pt["y_val"], d_pt["p_val"], "sens95")
+            for k, thr in [("t05", 0.5), ("topt", t_opt), ("ts95", t_s95)]:
+                m_k = E.window_metrics(te.y, d_pt["p_test"], thr, with_auc=False)
+                op_pt[k].append((1.0 - m_k["specificity"], m_k["sensitivity"], m_k["precision"]))
+
+        tpr_pt_m, tpr_pt_s = np.mean(tpr_pt_all, axis=0), np.std(tpr_pt_all, axis=0, ddof=1 if len(pt_seeds) > 1 else 0)
+        tpr_sc_m, tpr_sc_s = np.mean(tpr_sc_all, axis=0), np.std(tpr_sc_all, axis=0, ddof=1 if len(pt_seeds) > 1 else 0)
+        pr_pt_m, pr_pt_s = np.mean(prec_pt_all, axis=0), np.std(prec_pt_all, axis=0, ddof=1 if len(pt_seeds) > 1 else 0)
+        pr_sc_m, pr_sc_s = np.mean(prec_sc_all, axis=0), np.std(prec_sc_all, axis=0, ddof=1 if len(pt_seeds) > 1 else 0)
+
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.8))
+        # Panel A: ROC
+        ax1.plot(fpr_grid, tpr_pt_m, color="#0072B2", lw=2.2,
+                 label=f"Pre-trained (UniMiB) — AUROC = {np.mean(auroc_pt):.4f} ± {np.std(auroc_pt, ddof=1):.4f}")
+        ax1.fill_between(fpr_grid, np.clip(tpr_pt_m - tpr_pt_s, 0, 1), np.clip(tpr_pt_m + tpr_pt_s, 0, 1),
+                         color="#0072B2", alpha=0.18, label="Pre-trained ±1 SD (10 seeds)")
+        ax1.plot(fpr_grid, tpr_sc_m, color="#D55E00", lw=2.0, ls="--",
+                 label=f"From Scratch — AUROC = {np.mean(auroc_sc):.4f} ± {np.std(auroc_sc, ddof=1):.4f}")
+        ax1.fill_between(fpr_grid, np.clip(tpr_sc_m - tpr_sc_s, 0, 1), np.clip(tpr_sc_m + tpr_sc_s, 0, 1),
+                         color="#D55E00", alpha=0.14, label="From Scratch ±1 SD (10 seeds)")
+        ax1.plot([0, 1], [0, 1], "k:", alpha=0.4, lw=1.0)
+
+        op_styles = [
+            ("t05", "o", "#009E73", "Fixed τ = 0.50"),
+            ("topt", "s", "#CC79A7", "Val F1-Optimal τ*"),
+            ("ts95", "^", "#E69F00", "Val 95%-Sens τ*"),
+        ]
+        for k, mk, col, lab in op_styles:
+            pts = np.array(op_pt[k])
+            ax1.scatter(pts[:, 0].mean(), pts[:, 1].mean(), marker=mk, s=55, color=col, edgecolor="k",
+                        zorder=5, label=f"{lab} (Sens={pts[:,1].mean():.2f}, FPR={pts[:,0].mean():.2f})")
+
+        ax1.set_xlabel("False Positive Rate (1 − Specificity)")
+        ax1.set_ylabel("True Positive Rate (Sensitivity)")
+        ax1.set_title("(a) Window-Level ROC Curve (N = 5,953 Windows, 10 Seeds)")
+        ax1.set_xlim(-0.02, 1.02); ax1.set_ylim(-0.02, 1.02)
+        ax1.legend(loc="lower right", frameon=True, framealpha=0.92)
+        ax1.grid(alpha=0.3)
+
+        # Panel B: PR
+        ax2.plot(rec_grid, pr_pt_m, color="#0072B2", lw=2.2,
+                 label=f"Pre-trained (UniMiB) — AUPRC = {np.mean(auprc_pt):.4f} ± {np.std(auprc_pt, ddof=1):.4f}")
+        ax2.fill_between(rec_grid, np.clip(pr_pt_m - pr_pt_s, 0, 1), np.clip(pr_pt_m + pr_pt_s, 0, 1),
+                         color="#0072B2", alpha=0.18)
+        ax2.plot(rec_grid, pr_sc_m, color="#D55E00", lw=2.0, ls="--",
+                 label=f"From Scratch — AUPRC = {np.mean(auprc_sc):.4f} ± {np.std(auprc_sc, ddof=1):.4f}")
+        ax2.fill_between(rec_grid, np.clip(pr_sc_m - pr_sc_s, 0, 1), np.clip(pr_sc_m + pr_sc_s, 0, 1),
+                         color="#D55E00", alpha=0.14)
+        if y_te_ref is not None:
+            prev = float(np.mean(y_te_ref))
+            ax2.axhline(prev, color="gray", ls=":", lw=1.2, label=f"Class Prevalence ({prev:.1%} Fall Windows)")
+        for k, mk, col, lab in op_styles:
+            pts = np.array(op_pt[k])
+            ax2.scatter(pts[:, 1].mean(), pts[:, 2].mean(), marker=mk, s=55, color=col, edgecolor="k",
+                        zorder=5, label=f"{lab} (Rec={pts[:,1].mean():.2f}, Prec={pts[:,2].mean():.2f})")
+
+        ax2.set_xlabel("Recall (Sensitivity)")
+        ax2.set_ylabel("Precision (Positive Predictive Value)")
+        ax2.set_title("(b) Window-Level Precision–Recall Curve (10 Seeds)")
+        ax2.set_xlim(-0.02, 1.02); ax2.set_ylim(0.18, 1.02)
+        ax2.legend(loc="lower left", frameon=True, framealpha=0.92)
+        ax2.grid(alpha=0.3)
+
         plt.tight_layout()
-        for fname in ("fig_roc_pr.png", "fig_roc_pr.pdf", "figure_roc_pr_curves.png"):
-            plt.savefig(os.path.join(fig_dir, fname), dpi=300)
+        _save_fig_pair(fig, fig_dir, "fig_roc_pr", extra_names=("figure_roc_pr_curves.png",))
         plt.close(fig)
-        print(f"Saved ROC/PR curves to {fig_dir} (PNG & PDF @ 300 DPI)")
+
+    # ------------------------------------------------------------------
+    # Figure 2: fig_pareto_scaling.{png,pdf} — Architecture Scaling & Edge Deployment Pareto Frontier
+    # ------------------------------------------------------------------
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 5.1))
+    scale_specs = [
+        ("FallNet-XS", "fallnet_XS", "sisfall_scale_fallnet_XS_s", "#0072B2", "o", (8, 6)),
+        ("FallNet-S", "fallnet_S", "sisfall_scale_fallnet_S_s", "#0072B2", "s", (8, 6)),
+        ("w/o BiGRU", "fallnet_no_gru", "ablation_fallnet_no_gru_s", "#CC79A7", "v", (8, 6)),
+        ("Std-Conv (≤20K)", "fallnet_std_conv", "ablation_fallnet_std_conv_s", "#56B4E9", "P", (-48, 8)),
+        ("w/o SE", "fallnet_no_se", "ablation_fallnet_no_se_s", "#E69F00", "^", (-38, -14)),
+        ("CNN-BiLSTM", "cnn_lstm", "sisfall_cnn_lstm_s", "#D55E00", "h", (-12, 12)),
+        ("BaselineCNN", "baseline_cnn", "sisfall_baseline_cnn_s", "#7F7F7F", "X", (-35, -18)),
+        ("FallNet (Scratch)", "fallnet", "sisfall_sc_hn_s", "#0072B2", "D", (-52, -26)),
+        ("FallNet (Pre-trained)", "fallnet", "sisfall_pt_hn_s", "#009E73", "*", (-48, 38)),
+    ]
+    xs_scale, ys_scale = [], []
+    ax1_r = ax1.twinx()
+    for label, mname, prefix, col, mk, xy_off in scale_specs:
+        grp = [r for r in rows if r.get("run_id", "").startswith(prefix)]
+        if not grp:
+            continue
+        hp = M.hardware_profile(M.build_model(mname))
+        p_k = hp["params"] / 1000.0
+        if label == "FallNet (Pre-trained)":
+            p_k_plot = p_k + 0.18
+        elif label == "w/o SE":
+            p_k_plot = p_k - 0.12
+        else:
+            p_k_plot = p_k
+        t_acc = np.array([r["trial_t05_n2"]["accuracy"] * 100.0 for r in grp])
+        w_f1 = np.array([r["win_t05"]["f1"] * 100.0 for r in grp])
+        ax1.errorbar(p_k_plot, t_acc.mean(), yerr=t_acc.std(ddof=1) if len(t_acc) > 1 else 0.0,
+                     fmt=mk, color=col, markersize=7.5 if mk != "*" else 10, capsize=3, elinewidth=1.2, alpha=0.9,
+                     label=f"{label} ({hp['params']:,}p)")
+        ax1_r.scatter(p_k_plot, w_f1.mean(), marker=mk, s=38, facecolors="none", edgecolors=col, linewidth=1.3, alpha=0.75)
+        if label in ("FallNet-XS", "FallNet-S", "FallNet (Scratch)"):
+            xs_scale.append(p_k_plot); ys_scale.append(t_acc.mean())
+        ax1.annotate(label, (p_k_plot, t_acc.mean()), textcoords="offset points", xytext=xy_off,
+                     ha="left" if xy_off[0] >= 0 else "right", fontsize=7.8,
+                     fontweight="bold" if "FallNet" in label else "normal",
+                     arrowprops=dict(arrowstyle="-", color=col, lw=0.7, alpha=0.6) if abs(xy_off[0]) > 25 else None)
+    if len(xs_scale) >= 2:
+        order = np.argsort(xs_scale)
+        ax1.plot(np.array(xs_scale)[order], np.array(ys_scale)[order], "-", color="#0072B2", lw=1.4, alpha=0.6)
+    ax1.axvline(20.0, color="#D55E00", ls="--", lw=1.4, alpha=0.8, label="Strict 20K Parameter Budget")
+    ax1.set_xlabel("Trainable Parameters (Thousands, K)")
+    ax1.set_ylabel("SisFall Trial Accuracy at n=2 (%) [Solid Markers ±1 SD]", color="#004D80")
+    ax1_r.set_ylabel("Window-Level F1 at τ=0.50 (%) [Open Markers]", color="#555555")
+    ax1.set_xlim(4.2, 21.0)
+    ax1.set_ylim(97.65, 99.50)
+    ax1_r.set_ylim(71.0, 78.5)
+    ax1.set_title("(a) Sub-20K Parameter Scaling & Component Ablations")
+    ax1.grid(alpha=0.3)
+
+    # Panel B: Weight Memory (KB) vs Trial Accuracy (%) with MCU Latency callouts
+    hp_fn = M.hardware_profile(M.build_model("fallnet"))
+    hp_s = M.hardware_profile(M.build_model("fallnet_S"))
+    hp_xs = M.hardware_profile(M.build_model("fallnet_XS"))
+    pareto_pts = [
+        ("FallNet INT8 QAT\n(21.9 KB, 6.3 ms)", hp_fn["int8_ideal_weight_kb"],
+         [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("qat_full_manual_s")],
+         hp_fn["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]["realistic_ms"], "#009E73", "D", (10, -4)),
+        ("FallNet-XS INT8\n(6.5 KB, 1.6 ms)", hp_xs["int8_ideal_weight_kb"],
+         [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("sisfall_scale_fallnet_XS_s")],
+         hp_xs["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]["realistic_ms"], "#0072B2", "o", (12, 10)),
+        ("FallNet-S INT8\n(12.4 KB, 3.3 ms)", hp_s["int8_ideal_weight_kb"],
+         [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("sisfall_scale_fallnet_S_s")],
+         hp_s["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]["realistic_ms"], "#56B4E9", "s", (12, -16)),
+        ("FallNet FP32 (freeze10)\n(76.7 KB, 6.3 ms)", hp_fn["fp32_weight_kb"] - 1.2,
+         [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("recipe_freeze10_s")],
+         hp_fn["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]["realistic_ms"], "#0072B2", "^", (-12, 12)),
+        ("FallNet FP32 (full PT)\n(76.7 KB, 6.3 ms)", hp_fn["fp32_weight_kb"] + 1.2,
+         [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s")],
+         hp_fn["mcu_projections"]["ESP32-S3 (Xtensa LX7)"]["realistic_ms"], "#CC79A7", "v", (10, 4)),
+        ("Duan et al. CNN-LSTM\n(ESP32-S3, 96.9 KB, 113.6 ms)", DUAN["size_kb"], [DUAN["acc_sisfall"]],
+         DUAN["latency_ms"], "#D55E00", "X", (-80, -26)),
+    ]
+    for name, w_kb, acc_list, lat_ms, col, mk, xy_off in pareto_pts:
+        if not acc_list:
+            continue
+        arr = np.asarray(acc_list, dtype=float)
+        m_acc = arr.mean()
+        s_acc = arr.std(ddof=1) if len(arr) > 1 else 0.0
+        sz = max(55.0, min(260.0, lat_ms * 2.2))
+        ax2.errorbar(w_kb, m_acc, yerr=s_acc if s_acc > 0 else None, fmt="none", ecolor=col, capsize=3, alpha=0.85, zorder=3)
+        ax2.scatter(w_kb, m_acc, s=sz, color=col, marker=mk, edgecolor="k", lw=1.0, zorder=4, label=name.replace("\n", " "))
+        ax2.annotate(name, (w_kb, m_acc), textcoords="offset points", xytext=xy_off, fontsize=7.8,
+                     fontweight="bold" if "INT8 QAT" in name or "Duan" in name else "normal")
+    qat_accs = [r["trial_t05_n2"]["accuracy"] * 100 for r in rows if r.get("run_id", "").startswith("qat_full_manual_s")]
+    if qat_accs:
+        ax2.annotate("", xy=(hp_fn["int8_ideal_weight_kb"] + 2.0, np.mean(qat_accs) - 0.03),
+                     xytext=(DUAN["size_kb"] - 3.0, DUAN["acc_sisfall"] + 0.04),
+                     arrowprops=dict(arrowstyle="->", color="#009E73", lw=1.8, ls="--"))
+        ax2.text(51.0, 98.52, "4.4× Smaller Wt RAM\n18.0× Lower MCU Latency\n+0.81% Higher Accuracy",
+                 fontsize=8.0, color="#006644", fontweight="bold", ha="center",
+                 bbox=dict(boxstyle="round,pad=0.3", fc="#E8F8F2", ec="#009E73", alpha=0.92))
+    ax2.set_xlabel("On-Device Weight Memory (KB) [Marker Size ∝ ESP32-S3 Latency]")
+    ax2.set_ylabel("SisFall Trial Accuracy at n=2 (%)")
+    ax2.set_title("(b) Edge Memory & Latency Pareto Frontier vs. Duan et al.")
+    ax2.set_xlim(0, 112)
+    ax2.set_ylim(97.70, 99.45)
+    ax2.grid(alpha=0.3)
+    plt.tight_layout()
+    _save_fig_pair(fig, fig_dir, "fig_pareto_scaling")
+    plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Figure 3: fig_robustness_sweeps.{png,pdf} — 5-Seed Sensor Noise & 3D Rotation Robustness
+    # ------------------------------------------------------------------
+    rob_files = [
+        os.path.join(store.out, f"robustness_s{s}.json")
+        for s in range(10)
+        if os.path.exists(os.path.join(store.out, f"robustness_s{s}.json"))
+    ]
+    if not rob_files and os.path.exists(os.path.join(store.out, "robustness.json")):
+        rob_files = [os.path.join(store.out, "robustness.json")]
+    if rob_files:
+        r_list = [json.load(open(p, "r", encoding="utf-8")) for p in rob_files]
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.7))
+        series_cfg = [
+            ("trial_n2", "sensitivity", "Trial Sensitivity (n=2)", "#009E73", "s", "-"),
+            ("trial_n2", "f1", "Trial F1 (n=2, Primary Endpoint)", "#0072B2", "o", "-"),
+            ("window", "auprc", "Window AUPRC", "#D55E00", "^", "--"),
+            ("window", "f1", "Window F1 (τ = 0.50)", "#CC79A7", "D", ":"),
+        ]
+        # Panel A: Noise sweep
+        n_keys = list(r_list[0]["noise_sweep"].keys())
+        n_x = [float(k.replace("g", "")) for k in n_keys]
+        for grp, met, lab, col, mk, ls in series_cfg:
+            vals = np.array([[r["noise_sweep"][k][grp][met] * 100.0 for k in n_keys] for r in r_list])
+            m = vals.mean(axis=0)
+            sd = vals.std(axis=0, ddof=1) if len(vals) > 1 else np.zeros_like(m)
+            ax1.errorbar(n_x, m, yerr=sd, marker=mk, color=col, ls=ls, lw=2.0, capsize=3, label=lab)
+            if len(vals) > 1:
+                ax1.fill_between(n_x, m - sd, m + sd, color=col, alpha=0.12)
+        ax1.set_xlabel("Additive White Gaussian Sensor Noise σ (g)")
+        ax1.set_ylabel("Metric Score (%) [Mean ± 1 SD across 5 Seeds]")
+        ax1.set_title("(a) Additive Accelerometer Noise Robustness (0.00g → 0.20g)")
+        ax1.set_ylim(55, 102)
+        ax1.legend(loc="lower left", frameon=True)
+        ax1.grid(alpha=0.3)
+
+        # Panel B: Rotation sweep
+        rot_keys = list(r_list[0]["rotation_sweep"].keys())
+        rot_x = [float(k.replace("deg", "")) for k in rot_keys]
+        ax2.axvspan(0, 15, color="#009E73", alpha=0.08, label="Training Augmentation Range (±15° Tilt)")
+        for grp, met, lab, col, mk, ls in series_cfg:
+            vals = np.array([[r["rotation_sweep"][k][grp][met] * 100.0 for k in rot_keys] for r in r_list])
+            m = vals.mean(axis=0)
+            sd = vals.std(axis=0, ddof=1) if len(vals) > 1 else np.zeros_like(m)
+            ax2.errorbar(rot_x, m, yerr=sd, marker=mk, color=col, ls=ls, lw=2.0, capsize=3, label=lab)
+            if len(vals) > 1:
+                ax2.fill_between(rot_x, m - sd, m + sd, color=col, alpha=0.12)
+        ax2.set_xlabel("3D Sensor Mounting Rotation Angle θ (degrees)")
+        ax2.set_ylabel("Metric Score (%) [Mean ± 1 SD across 5 Seeds]")
+        ax2.set_title("(b) 3D Sensor Axis Rotation Robustness (0° → 45°)")
+        ax2.set_ylim(55, 102)
+        ax2.legend(loc="lower left", frameon=True)
+        ax2.grid(alpha=0.3)
+        plt.tight_layout()
+        _save_fig_pair(fig, fig_dir, "fig_robustness_sweeps")
+        plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Figure 4: fig_layer_sensitivity.{png,pdf} — Per-Block INT8 Quantization Sensitivity & Weight Share
+    # ------------------------------------------------------------------
+    sens_p = os.path.join(store.out, "layer_sensitivity.json")
+    if os.path.exists(sens_p):
+        with open(sens_p, "r", encoding="utf-8") as f:
+            sens = json.load(f)
+        blocks = list(sens["blocks"].keys())
+        y_pos = np.arange(len(blocks))
+        df1 = [sens["blocks"][b]["delta_f1"] * 100.0 for b in blocks]
+        dau = [sens["blocks"][b]["delta_auprc"] * 100.0 for b in blocks]
+        wsh = [sens["blocks"][b]["int8_weight_share"] * 100.0 for b in blocks]
+        nodes = [sens["blocks"][b]["n_nodes"] for b in blocks]
+
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.8, 4.6), sharey=True)
+        h = 0.36
+        bars1 = ax1.barh(y_pos - h / 2, df1, height=h, color="#0072B2", edgecolor="k", lw=0.6, label="Δ Window F1 (pp vs. FP32)")
+        bars2 = ax1.barh(y_pos + h / 2, dau, height=h, color="#E69F00", edgecolor="k", lw=0.6, label="Δ Window AUPRC (pp vs. FP32)")
+        ax1.axvline(0.0, color="k", lw=1.0)
+        ax1.axvline(-2.0, color="#D55E00", ls="--", lw=1.2, label="TOST Equivalence Bound (−2.0 pp)")
+        for b_rect, v in zip(bars1, df1):
+            ax1.text(v + (0.04 if v >= 0 else -0.04), b_rect.get_y() + b_rect.get_height() / 2,
+                     f"{v:+.2f}", va="center", ha="left" if v >= 0 else "right", fontsize=8, fontweight="bold")
+        ax1.set_yticks(y_pos)
+        ax1.set_yticklabels([f"{b}\n({n} nodes)" for b, n in zip(blocks, nodes)])
+        ax1.invert_yaxis()
+        ax1.set_xlabel("Metric Change When Block Quantized to INT8 in Isolation (Percentage Points)")
+        ax1.set_title(f"(a) Per-Block INT8 Sensitivity (FP32 F1 = {sens['fp32_baseline']['f1']*100:.2f}%)")
+        ax1.set_xlim(-2.25, 0.75)
+        ax1.legend(loc="lower left", frameon=True)
+        ax1.grid(axis="x", alpha=0.3)
+
+        bars_w = ax2.barh(y_pos, wsh, height=0.55, color="#009E73", edgecolor="k", lw=0.7)
+        for b_rect, v, n in zip(bars_w, wsh, nodes):
+            ax2.text(v + 0.3, b_rect.get_y() + b_rect.get_height() / 2,
+                     f"{v:.1f}% ({n} ONNX nodes)", va="center", ha="left", fontsize=8.2, fontweight="bold")
+        ax2.set_xlabel("Share of Total Model Weight Bytes Quantized to INT8 (%)")
+        ax2.set_title("(b) Block INT8 Weight Share & Unrolled Node Count")
+        ax2.set_xlim(0, 19.5)
+        ax2.grid(axis="x", alpha=0.3)
+        plt.tight_layout()
+        _save_fig_pair(fig, fig_dir, "fig_layer_sensitivity")
+        plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Figure 5: fig_transfer_recipes_lowdata.{png,pdf} — Low-Data Regimes & Fine-Tuning Recipes
+    # ------------------------------------------------------------------
+    low_rows = [r for r in rows if r.get("run_id", "").startswith("lowdata_")]
+    rec_rows = [r for r in rows if r.get("run_id", "").startswith("recipe_")]
+    if low_rows and rec_rows:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, 4.8))
+        # Panel A: Low-data regimes (10%, 25%, 50%, 100%)
+        fracs = [0.10, 0.25, 0.50, 1.00]
+        x_labels = ["10%\n(3 Subj)", "25%\n(6 Subj)", "50%\n(12 Subj)", "100%\n(25 Subj)"]
+        x_idx = np.arange(len(fracs))
+        pt_tf1_m, pt_tf1_s, sc_tf1_m, sc_tf1_s = [], [], [], []
+        pt_wf1_m, pt_wf1_s, sc_wf1_m, sc_wf1_s = [], [], [], []
+        for f in fracs:
+            if f < 1.0:
+                sc_g = [r for r in low_rows if abs(r.get("frac", 0) - f) < 1e-3 and not r.get("source")]
+                pt_g = [r for r in low_rows if abs(r.get("frac", 0) - f) < 1e-3 and r.get("source")]
+            else:
+                sc_g = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_hn_s")]
+                pt_g = [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s")]
+            pt_t = np.array([r["trial_t05_n2"]["f1"] * 100 for r in pt_g])
+            sc_t = np.array([r["trial_t05_n2"]["f1"] * 100 for r in sc_g])
+            pt_w = np.array([r["win_t05"]["f1"] * 100 for r in pt_g])
+            sc_w = np.array([r["win_t05"]["f1"] * 100 for r in sc_g])
+            pt_tf1_m.append(pt_t.mean()); pt_tf1_s.append(pt_t.std(ddof=1))
+            sc_tf1_m.append(sc_t.mean()); sc_tf1_s.append(sc_t.std(ddof=1))
+            pt_wf1_m.append(pt_w.mean()); pt_wf1_s.append(pt_w.std(ddof=1))
+            sc_wf1_m.append(sc_w.mean()); sc_wf1_s.append(sc_w.std(ddof=1))
+
+        ax1.errorbar(x_idx - 0.04, pt_tf1_m, yerr=pt_tf1_s, marker="o", color="#0072B2", lw=2.2, capsize=3,
+                     label="Pre-trained — Trial F1 (n=2)")
+        ax1.errorbar(x_idx + 0.04, sc_tf1_m, yerr=sc_tf1_s, marker="s", color="#D55E00", lw=2.0, ls="--", capsize=3,
+                     label="From Scratch — Trial F1 (n=2)")
+        ax1.errorbar(x_idx - 0.04, pt_wf1_m, yerr=pt_wf1_s, marker="^", color="#009E73", lw=2.0, capsize=3,
+                     label="Pre-trained — Window F1 (τ=0.5)")
+        ax1.errorbar(x_idx + 0.04, sc_wf1_m, yerr=sc_wf1_s, marker="v", color="#CC79A7", lw=1.8, ls=":", capsize=3,
+                     label="From Scratch — Window F1 (τ=0.5)")
+        ax1.annotate(f"10% Data (3 Subjects):\nPre-trained +0.68 pp Trial F1\n(97.15% vs. 96.47%)",
+                     xy=(0, pt_tf1_m[0]), xytext=(0.35, 88.0),
+                     arrowprops=dict(arrowstyle="->", color="#0072B2", lw=1.3),
+                     fontsize=8.2, fontweight="bold", color="#004D80",
+                     bbox=dict(boxstyle="round,pad=0.3", fc="#EDF6FF", ec="#0072B2", alpha=0.9))
+        ax1.set_xticks(x_idx); ax1.set_xticklabels(x_labels)
+        ax1.set_xlabel("Fraction of SisFall Training Subjects Used")
+        ax1.set_ylabel("F1 Score (%) [Mean ± 1 SD]")
+        ax1.set_title("(a) Low-Data Regime Scaling (Trial & Window F1)")
+        ax1.set_ylim(60, 101)
+        ax1.legend(loc="center right", frameon=True)
+        ax1.grid(alpha=0.3)
+
+        # Panel B: Fine-tuning recipes
+        recipes_order = ["freeze10", "lowlr_backbone", "frozen_cnn", "full", "linear_probe"]
+        rec_labels = ["freeze10\n(Warmup 10ep)", "lowlr_backbone\n(0.1× CNN LR)", "frozen_cnn\n(Train GRU+FC)", "full\n(All Layers)", "linear_probe\n(FC Head Only)"]
+        rec_seeds = {r["seed"] for r in rec_rows}
+        acc_m, acc_s, fa_m, fa_s = [], [], [], []
+        for rec in recipes_order:
+            if rec == "full":
+                grp = [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s") and r["seed"] in rec_seeds]
+            else:
+                grp = [r for r in rec_rows if r.get("recipe") == rec]
+            a = np.array([r["trial_t05_n2"]["accuracy"] * 100 for r in grp])
+            fa = np.array([r["trial_t05_n2"]["fa_per_hour"] for r in grp])
+            acc_m.append(a.mean()); acc_s.append(a.std(ddof=1))
+            fa_m.append(fa.mean()); fa_s.append(fa.std(ddof=1))
+
+        rx = np.arange(len(recipes_order))
+        ax2_r = ax2.twinx()
+        w_bar = 0.38
+        b_acc = ax2.bar(rx - w_bar / 2, acc_m, width=w_bar, yerr=acc_s, capsize=3,
+                        color="#0072B2", edgecolor="k", lw=0.7, alpha=0.88, label="Trial Accuracy (n=2, %)")
+        b_fa = ax2_r.bar(rx + w_bar / 2, fa_m, width=w_bar, yerr=fa_s, capsize=3,
+                         color="#E69F00", edgecolor="k", lw=0.7, alpha=0.85, label="False Alarms / Hour (FA/hr)")
+        for rect, val, sd in zip(b_acc, acc_m, acc_s):
+            ax2.text(rect.get_x() + rect.get_width() / 2, val - 1.45, f"{val:.2f}%",
+                     ha="center", va="top", fontsize=7.6, fontweight="bold", color="white")
+        ax2.set_xticks(rx); ax2.set_xticklabels(rec_labels, fontsize=8.2)
+        ax2.set_ylabel("Trial Accuracy at n=2 (%) [Mean ± 1 SD]", color="#004D80")
+        ax2_r.set_ylabel("False Alarms per Hour (FA/hr) [Mean ± 1 SD]", color="#996300")
+        ax2.set_ylim(91.5, 100.8)
+        ax2_r.set_ylim(0, 16.5)
+        ax2.set_title("(b) Fine-Tuning Recipe Comparison (5 Seeds)")
+        lines1, labels1 = ax2.get_legend_handles_labels()
+        lines2, labels2 = ax2_r.get_legend_handles_labels()
+        ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper right", frameon=True, framealpha=0.92)
+        ax2.grid(axis="y", alpha=0.3)
+        plt.tight_layout()
+        _save_fig_pair(fig, fig_dir, "fig_transfer_recipes_lowdata")
+        plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # Figure 6: fig_calibration_consec.{png,pdf} — Reliability Diagram & Consecutive-Window (n=1,2,3) Trade-off
+    # ------------------------------------------------------------------
+    if pt_seeds:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.0, 4.8))
+        # Panel A: 10-bin Window-Level Reliability Diagram across 10 seeds
+        n_bins = 10
+        edges = np.linspace(0.0, 1.0, n_bins + 1)
+        centers = 0.5 * (edges[:-1] + edges[1:])
+        emp_pt, emp_sc = np.full((len(pt_seeds), n_bins), np.nan), np.full((len(pt_seeds), n_bins), np.nan)
+        ece_pt_l, ece_sc_l = [], []
+        for idx, s in enumerate(pt_seeds):
+            d_pt, te = R.load_run(store, f"sisfall_pt_hn_s{s}")
+            d_sc, _ = R.load_run(store, f"sisfall_sc_hn_s{s}")
+            ece_pt_l.append(E.expected_calibration_error(te.y, d_pt["p_test"], bins=n_bins))
+            ece_sc_l.append(E.expected_calibration_error(te.y, d_sc["p_test"], bins=n_bins))
+            for b_i, (lo, hi) in enumerate(zip(edges[:-1], edges[1:])):
+                m_p = (d_pt["p_test"] >= lo) & (d_pt["p_test"] < hi if hi < 1.0 else d_pt["p_test"] <= hi)
+                if m_p.any():
+                    emp_pt[idx, b_i] = te.y[m_p].mean()
+                m_s = (d_sc["p_test"] >= lo) & (d_sc["p_test"] < hi if hi < 1.0 else d_sc["p_test"] <= hi)
+                if m_s.any():
+                    emp_sc[idx, b_i] = te.y[m_s].mean()
+
+        pt_cal_m = np.nanmean(emp_pt, axis=0)
+        pt_cal_s = np.nanstd(emp_pt, axis=0, ddof=1)
+        sc_cal_m = np.nanmean(emp_sc, axis=0)
+        sc_cal_s = np.nanstd(emp_sc, axis=0, ddof=1)
+
+        ax1.plot([0, 1], [0, 1], "k:", lw=1.4, label="Perfect Calibration (y = x)")
+        ax1.errorbar(centers, pt_cal_m, yerr=pt_cal_s, marker="o", color="#0072B2", lw=2.2, capsize=3,
+                     label=f"Pre-trained (ECE = {np.mean(ece_pt_l)*100:.2f} ± {np.std(ece_pt_l, ddof=1)*100:.2f}%)")
+        ax1.fill_between(centers, np.clip(pt_cal_m - pt_cal_s, 0, 1), np.clip(pt_cal_m + pt_cal_s, 0, 1),
+                         color="#0072B2", alpha=0.15)
+        ax1.errorbar(centers, sc_cal_m, yerr=sc_cal_s, marker="s", color="#D55E00", lw=2.0, ls="--", capsize=3,
+                     label=f"From Scratch (ECE = {np.mean(ece_sc_l)*100:.2f} ± {np.std(ece_sc_l, ddof=1)*100:.2f}%)")
+        ax1.fill_between(centers, np.clip(sc_cal_m - sc_cal_s, 0, 1), np.clip(sc_cal_m + sc_cal_s, 0, 1),
+                         color="#D55E00", alpha=0.12)
+        ax1.set_xlabel("Mean Predicted Fall Probability (Bin Center)")
+        ax1.set_ylabel("Empirical Fraction of Fall Windows")
+        ax1.set_title("(a) Window-Level Reliability Diagram (10 Seeds)")
+        ax1.set_xlim(-0.02, 1.02); ax1.set_ylim(-0.02, 1.02)
+        ax1.legend(loc="upper left", frameon=True)
+        ax1.grid(alpha=0.3)
+
+        # Panel B: Consecutive-Window Aggregation (n in {1, 2, 3}) Sensitivity & F1 vs False Alarms/Hour
+        n_vals = np.array([1, 2, 3])
+        pt_runs_all = [r for r in rows if r.get("run_id", "").startswith("sisfall_pt_hn_s")]
+        sc_runs_all = [r for r in rows if r.get("run_id", "").startswith("sisfall_sc_hn_s")]
+        qat_runs_all = [r for r in rows if r.get("run_id", "").startswith("qat_full_manual_s")]
+
+        ax2_r = ax2.twinx()
+        for cond_name, grp, col, mk, ls in [
+            ("Pre-trained FP32 (10 Seeds)", pt_runs_all, "#0072B2", "o", "-"),
+            ("From Scratch FP32 (10 Seeds)", sc_runs_all, "#D55E00", "s", "--"),
+            ("Full QAT INT8 (5 Seeds)", qat_runs_all, "#009E73", "D", "-."),
+        ]:
+            if not grp:
+                continue
+            f1_n = [np.mean([r[f"trial_t05_n{n}"]["f1"] * 100 for r in grp]) for n in n_vals]
+            f1_sd = [np.std([r[f"trial_t05_n{n}"]["f1"] * 100 for r in grp], ddof=1) for n in n_vals]
+            sn_n = [np.mean([r[f"trial_t05_n{n}"]["sensitivity"] * 100 for r in grp]) for n in n_vals]
+            fa_n = [np.mean([r[f"trial_t05_n{n}"]["fa_per_hour"] for r in grp]) for n in n_vals]
+            fa_sd = [np.std([r[f"trial_t05_n{n}"]["fa_per_hour"] for r in grp], ddof=1) for n in n_vals]
+
+            ax2.errorbar(n_vals, f1_n, yerr=f1_sd, marker=mk, color=col, ls=ls, lw=2.2, capsize=3,
+                         label=f"{cond_name} — Trial F1 (%)")
+            ax2.plot(n_vals, sn_n, marker=mk, color=col, ls=":", lw=1.4, alpha=0.75)
+            ax2_r.errorbar(n_vals + 0.04, fa_n, yerr=fa_sd, marker="^", color=col, ls="none", capsize=3, alpha=0.85)
+            ax2_r.plot(n_vals + 0.04, fa_n, color=col, ls="--", lw=1.2, alpha=0.65)
+
+        ax2.axvspan(1.82, 2.18, color="#009E73", alpha=0.10, label="Selected Protocol (n = 2 Consecutive Windows)")
+        ax2.annotate("n = 2 Clinical Sweet Spot:\n• Trial F1: 98.17% (PT) / 98.83% (QAT)\n• Trial Sens: 99.40%\n• Cuts FA/hr by 4.9×–6.5× vs. n=1",
+                     xy=(2.0, 98.5), xytext=(1.12, 83.5),
+                     arrowprops=dict(arrowstyle="->", color="#006644", lw=1.5),
+                     fontsize=8.0, fontweight="bold", color="#004D33",
+                     bbox=dict(boxstyle="round,pad=0.3", fc="#E8F8F2", ec="#009E73", alpha=0.92))
+        ax2.set_xticks(n_vals)
+        ax2.set_xticklabels(["n = 1\n(Single Window)", "n = 2\n(≥2 Consec. Windows)", "n = 3\n(≥3 Consec. Windows)"])
+        ax2.set_xlabel("Consecutive Positive Windows Required to Trigger Fall Alarm (n_consec)")
+        ax2.set_ylabel("Trial F1 [Solid] & Sensitivity [Dotted] (%)", color="#004D80")
+        ax2_r.set_ylabel("False Alarms per Hour (FA/hr) [Triangles]", color="#804000")
+        ax2.set_ylim(68, 101.5)
+        ax2_r.set_ylim(0, 62)
+        ax2.set_title("(b) Consecutive-Window Aggregation Trade-Off (N = 788 Trials)")
+        ax2.legend(loc="lower left", frameon=True, fontsize=7.8)
+        ax2.grid(alpha=0.3)
+        plt.tight_layout()
+        _save_fig_pair(fig, fig_dir, "fig_calibration_consec")
+        plt.close(fig)
+
+    print(f"Saved 6 publication-grade figures to {fig_dir} (PNG & PDF @ 300 DPI)")
 
 
 def export_markdown_tables_to_csv(md_text: str, out_dir: str):
     """Parse markdown tables and save each as an individual clean CSV."""
     import re
     os.makedirs(out_dir, exist_ok=True)
+    for old_f in os.listdir(out_dir):
+        if old_f.endswith(".csv"):
+            try:
+                os.remove(os.path.join(out_dir, old_f))
+            except OSError:
+                pass
     sections = re.split(r'\n(?=#{2,4}\s+)', md_text)
     table_idx = 0
     for sec in sections:
