@@ -24,10 +24,17 @@ This repository contains the overhauled research suite, addressing referee feedb
 
 ---
 
-## 2. Repository Structure
+## 2. Key Results
+
+- **SisFall (subject-disjoint, 6 seeds):** **98.12% ± 0.69%** window-level accuracy, **0.9757 F1** (pretrained on UniMiB SHAR, cross-tested on KFall).
+- **Raspberry Pi 4 (Cortex-A72, ONNX Runtime) quantization finding:** At sub-20K parameter scale, **FP32 was fastest (0.399 ms)** while **INT8 dynamic-range was slowest (0.912 ms)** — quantization overhead outweighed compute savings on this hardware/model scale.
+
+---
+
+## 3. Repository Structure
 
 ```
-paper1/
+FallNet/
 ├── fallnet/                     # Core reusable library
 │   ├── config.py                # Hyperparameters, splits, paths
 │   ├── models.py                # FallNet, ManualBiGRU, BaselineCNN, scaled models
@@ -39,7 +46,7 @@ paper1/
 ├── experiments/
 │   ├── audit_quant_structure.py # Graph inspection verifying INT8 operator coverage
 │   └── make_tables.py           # Automated manuscript table generator
-├── tests/                       # Unit test suite (18 passing tests)
+├── tests/                       # Unit test suite (29 passing tests)
 │   ├── test_models.py           # Model parameter counts, MACs, equivalence checks
 │   └── test_evaluate.py         # Metric calculation, trial aggregation, TOST tests
 ├── code/
@@ -54,7 +61,7 @@ paper1/
 
 ---
 
-## 3. Quick Start & Execution
+## 4. Quick Start & Execution
 
 For detailed instructions, refer to the [Walkthrough Guide](docs/walkthrough.md).
 
@@ -82,6 +89,6 @@ python3 pi_benchmark.py --trials 1000 --warmup 100
 
 ---
 
-## 4. License
+## 5. License
 
 This project is made available for academic research and peer review.
